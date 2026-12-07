@@ -145,7 +145,9 @@ def item_payload(data, desc, i, k):
                 "annotations": m.get("annArgs") or m["anns"], "endpoint": m.get("endpoint"),
                 "trigger": m.get("trigger"), "javadoc": m.get("doc") or None,
                 "calls": [short(c["to"]) for c in m["calls"]],
-                "outside": ["%s.%s %s" % (e["type"], e["call"], e.get("target") or "") for e in m.get("ext", [])],
+                "outside": ["%s.%s %s%s" % (e["type"], e["call"], e.get("target") or "",
+                                            (" - " + e["summary"]) if e.get("summary") else "") for e in m.get("ext", [])],
+                "apiContract": m.get("contract"),
                 "code": m.get("snippet", "")[:4000]}
     if k == "module":
         mid = i.split(":", 1)[1]

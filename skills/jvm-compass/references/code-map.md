@@ -10,7 +10,7 @@ Running the skill again **updates** the same page: only changed files are re-par
 
 ## Ground rules
 
-- **Local only.** The scripts use the Python standard library, make no network calls and write only to `<project>/.project-map/`. The HTML page loads nothing from the internet.
+- **Local only.** The scripts use the Python standard library, make no network calls and write only to `<project>/.project-map/`. Besides the project they only read, never change, the local Maven repository (`~/.m2/repository`, or the one set in `~/.m2/settings.xml`) for service-contract jars the user pointed to. The HTML page loads nothing from the internet.
 - **Never modify the project's source code.** Read it, never edit, format or "fix" it.
 - Descriptions are written by you (Claude) from the code. They are stored in `.project-map/descriptions.json` on the user's machine.
 - Scripts live in `$SKILL/scripts/`. Run them with the interpreter chosen in step 0 (`$PY`). Python 3.8+ is required.
@@ -21,6 +21,7 @@ Running the skill again **updates** the same page: only changed files are re-par
 |---|---|
 | `data.json` | Scan result: classes, functions, calls, APIs, triggers, changes |
 | `cache.json` | Per-file parse cache (makes re-runs fast) |
+| `config.json` | Project settings the team may commit, e.g. where the service contracts are (step 1b) |
 | `descriptions.json` | Plain-English descriptions + the code hash each was written for |
 | `flows.json` | Guided business flows (written by you) |
 | `history.json` | One line per scan that found changes |
@@ -41,6 +42,33 @@ Use `$PY` in every command below.
 ### 1. Find the project root
 The folder containing the root `pom.xml` / `build.gradle` (or the repo root holding several services). If the user's folder holds several unrelated repos, ask which one. Multi-module builds and several microservices in one repo are handled automatically.
 
+### 1b. Service contracts (first run, or when the user asks)
+Many projects define their APIs in OpenAPI / Swagger files and let a generator write the Java interfaces and REST clients. Then the URLs, verbs and the API designers' descriptions are only in those contracts, and controllers just `implements XxxApi`. Reading the contracts gives the map its endpoints and names the outside APIs the code calls.
+
+Check what is recorded:
+```bash
+$PY $SKILL/scripts/contracts.py status <root>
+```
+- Shows recorded sources (or "this project has no service contracts"): continue with step 2. Mention any `!` problems to the user (e.g. a jar version missing from the local Maven repository: suggest building once).
+- "Not asked yet": **ask the user**, but look first so the question is concrete:
+  ```bash
+  $PY $SKILL/scripts/contracts.py discover <root>
+  ```
+  It lists spec files in the repo (`files`), specs a build unpacked (`unpacked`), the generator's `<inputSpec>` entries in pom.xml, contract-like artifacts in the local Maven repository (`maven`) and version properties from pom.xml (`versionProperties`). Use it to propose sources: an `inputSpec` like `${project.build.directory}/service-contracts/${artifactId}/${version}/contracts/x/y.yaml` usually means "this artifact, this file inside it", and a property such as `x-contracts.version` is the version to use as `${x-contracts.version}`.
+
+  Ask one question (with AskUserQuestion if available): *Does this project use OpenAPI service contracts?* Options: use the ones found (list them briefly), add others (a folder or file in the repo, a Maven artifact `group:artifact:version`, a jar file), "no contracts", or "not now". If the controllers implement interfaces that don't exist in the source code (`implements OrdersApi`), say so: that is the typical sign of generated contracts.
+
+  Then record the answer, one source per call. `add` reads the source first and refuses it, with the reason, if nothing can be read:
+  ```bash
+  $PY $SKILL/scripts/contracts.py add <root> --path src/main/resources/openapi
+  $PY $SKILL/scripts/contracts.py add <root> --maven 'com.acme:api-contracts:${api-contracts.version}' --spec '*/orders-service.yaml'
+  $PY $SKILL/scripts/contracts.py add <root> --jar libs/partner-api.jar
+  $PY $SKILL/scripts/contracts.py none <root>      # "no contracts": recorded, not asked again
+  ```
+  Use `--spec` (a glob inside the folder or jar) when a jar holds many APIs, so only the project's ones are read. Prefer `${property}` versions from `versionProperties` over fixed versions, so the map follows version updates. "Not now": record nothing; ask again on the next run.
+
+Never ask again once something is recorded, unless the user asks (`/jvm-compass map contracts`, "add a contract", "the endpoints are missing"). The file is `.project-map/config.json`; suggest that the team commits it so nobody is asked again.
+
 ### 2. Scan
 ```bash
 $PY $SKILL/scripts/scan.py <root>
@@ -56,7 +84,7 @@ $PY $SKILL/scripts/describe.py pending <root> --limit 40      # writes .project-
 #   -> read pending.json, write .project-map/answers.json  {"<id>": "description", ...}
 $PY $SKILL/scripts/describe.py apply <root>                   # saves them, deletes answers.json
 ```
-Repeat `pending` → write answers → `apply` until nothing is pending. Each item in `pending.json` carries what you need (signature, annotations, API path, trigger, what it calls, outside calls, javadoc, the code). Use the item's exact `id` as the key. Items marked with `previousDescription` were described before but their code changed: rewrite them so they match the new code.
+Repeat `pending` → write answers → `apply` until nothing is pending. Each item in `pending.json` carries what you need (signature, annotations, API path, trigger, what it calls, outside calls, javadoc, the code). Use the item's exact `id` as the key. Items marked with `previousDescription` were described before but their code changed: rewrite them so they match the new code. Items with `apiContract` carry the API designers' summary and description: use them as the main source for what the function does, and add what the code shows beyond them (side effects, outside calls).
 
 Order is automatic: classes and functions first (entry points first), then modules (they include the class descriptions), then the one-paragraph app overview (`"app"`).
 
@@ -107,6 +135,7 @@ When the user describes a story or asks "where would I change X", use the map da
 3. Answer with the flow in plain words, then the functions likely to change (`Class.function()`, file:line), similar existing features to copy, and risks (transactions, Kafka consumers, other services calling it). Point to the page location, e.g. `project-map.html#/t/<url-encoded function id>` or `#/c/<class id>/<function id>`.
 
 ## What the scanner understands (and its limits)
+- **Service contracts:** OpenAPI 3 / Swagger 2 in YAML or JSON, from folders, files, jars or Maven artifacts. A controller method gets its endpoint, and the contract's summary, from the operation whose generated name matches: tag `order-items` → interface `OrderItemsApi`, `operationId` → method name (or the generator's path+verb name when there is no `operationId`); controllers that don't implement the interface directly are matched by a unique method name. Calls on a field whose type is a generated client (`OrdersApi`) are shown as calls to that outside API. Summaries are shown as descriptions until you write better ones.
 - **Spring:** stereotypes and naming: controllers, services (interface → single implementation is followed automatically), JPA/Mongo/MyBatis repositories (Spring Data queries like `findByStatusAndCreatedAtBefore` are explained automatically), Feign clients (linked to the matching API in another service of the same repo), `@Scheduled`, `@KafkaListener`/JMS/Rabbit/`@EventListener`, filters, `@ControllerAdvice`, entities, DTOs, Lombok classes.
 - Outside calls via `KafkaTemplate`, `RestTemplate`, `WebClient`, `JdbcTemplate`, `JavaMailSender`, Redis, Mongo, AWS SDK, etc. Topic or URL literals are captured when written inline.
 - **Quarkus:** JAX-RS resources (`@Path` + `@GET`/`@POST`/…, class- and method-level paths), reactive routes (`@Route`/`@RouteBase`), CDI beans (`@ApplicationScoped`, `@Singleton`, `@RequestScoped`, `@Inject`), Panache repositories (`PanacheRepository`, `PanacheRepositoryBase`, Mongo variants) and active-record entities (`PanacheEntity`; `Order.findById`, `order.persist()` are shown as built-in queries), MicroProfile REST clients (`@RegisterRestClient`, linked like Feign clients), `@Scheduled(every=…/cron=…)`, SmallRye Reactive Messaging (`@Incoming`, `Emitter` with its `@Channel` name), Vert.x `@ConsumeEvent`, CDI observers (`@Observes StartupEvent` etc.), `ExceptionMapper`/`@ServerExceptionMapper`, `ContainerRequestFilter`/`@ServerRequestFilter`, `@ConfigMapping`, `@QuarkusMain`. Outside calls via `Mailer`, `EventBus`, reactive SQL pools, Redis/Mongo clients.

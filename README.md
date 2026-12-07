@@ -159,7 +159,22 @@ Open your assistant **inside your Spring Boot or Quarkus project** and start the
 
 Then open **`.project-map/project-map.html`** in any browser (double-click it, no server needed).
 
-**Tip:** add `.project-map/` to your `.gitignore`. Teams that want to share the descriptions can commit `.project-map/descriptions.json` and `.project-map/flows.json`.
+**Tip:** add `.project-map/` to your `.gitignore`. Teams that want to share the descriptions can commit `.project-map/descriptions.json`, `.project-map/flows.json` and `.project-map/config.json`.
+
+### Service contracts (OpenAPI)
+Many projects define their APIs in OpenAPI files and let a generator write the Java interfaces and REST clients. The controllers then only `implements OrdersApi`, and the URLs and verbs exist only in the contract. Without the contracts, such endpoints are missing from the map.
+
+On the first map run the skill looks for contracts: spec files in the repo, `<inputSpec>` entries of the generator in `pom.xml`, and contract artifacts in your local Maven repository. It shows what it found and **asks you** which ones to use, or where else to look. Answers can be a folder or file, a Maven artifact `group:artifact:version` (versions like `${my-contracts.version}` come from your pom.xml), or a jar. They are saved in `.project-map/config.json`, so nobody is asked again. Commit the file to share it.
+
+With contracts, controller methods get their endpoints and the API designers' summaries, and calls through generated clients show up as calls to the named outside API. Run `/jvm-compass map contracts` to review or change the setup later.
+
+```json
+{"contracts": [
+  {"path": "src/main/resources/openapi"},
+  {"maven": "com.acme:api-contracts:${api-contracts.version}", "spec": "*/orders-service.yaml"}
+]}
+```
+Only local files are read; nothing is downloaded. If a contract version isn't in your local Maven repository yet, build the project once (`mvn generate-sources`).
 
 ### Mentor (mentor mode)
 | You type | What happens |
@@ -183,7 +198,7 @@ When you start the skill for a story (e.g. `/jvm-compass help me with this story
 
 ## Privacy: what stays on your machine
 
-- The scripts (`scan.py`, `describe.py`, `build.py`) use only the Python standard library, **make no network calls**, and write only to `<your project>/.project-map/`.
+- The scripts (`scan.py`, `contracts.py`, `describe.py`, `build.py`) use only the Python standard library, **make no network calls**, and write only to `<your project>/.project-map/`. Apart from your project they only read service-contract jars from your local Maven repository, and only the ones you pointed to.
 - The generated HTML page is fully self-contained: **no CDN, no tracking, works offline**.
 - **Descriptions are written by your AI assistant**, which reads your code to do so, the same way it reads code when you ask it anything else. Check that your company allows that assistant on your codebase. If it doesn't, you can still [run the scripts without AI](#run-the-scripts-without-ai).
 - The skill **never modifies your source code**.
@@ -206,6 +221,9 @@ Useful helpers:
 python3 $S/describe.py status    <project>            # how many descriptions are missing / out of date
 python3 $S/describe.py endpoints <project>            # all APIs, jobs and listeners
 python3 $S/describe.py trace     <project> "OrderController#placeOrder" --depth 5
+python3 $S/contracts.py discover <project>            # find OpenAPI contracts (files, pom.xml, local Maven repo)
+python3 $S/contracts.py add      <project> --path src/main/resources/openapi   # or --maven G:A:V / --jar J
+python3 $S/contracts.py list     <project>            # operations read from the recorded contracts
 ```
 
 **Try it on the demos:**
@@ -213,6 +231,7 @@ python3 $S/describe.py trace     <project> "OrderController#placeOrder" --depth 
 python3 $S/scan.py examples/demo-shop && python3 $S/build.py examples/demo-shop --title "Demo Shop"
 python3 $S/scan.py examples/demo-quarkus-shop && python3 $S/build.py examples/demo-quarkus-shop --title "Demo Quarkus Shop"
 python3 $S/scan.py examples/demo-kotlin-shop && python3 $S/build.py examples/demo-kotlin-shop --title "Demo Kotlin Shop"
+python3 $S/scan.py examples/demo-contract-shop && python3 $S/build.py examples/demo-contract-shop --title "Demo Contract Shop"
 ```
 The framework is detected from the build file and imports. Pass `--framework spring|quarkus` to `scan.py` to override it (this changes only the page's wording; both frameworks' annotations are always understood).
 
@@ -230,6 +249,11 @@ The framework is detected from the build file and imports. Pass `--framework spr
 - Entities, DTOs, Lombok classes, filters, `@ControllerAdvice`
 - Multi-module Maven/Gradle builds and several microservices in one repo
 - Apps organised by feature *or* by layer (`controller/`, `service/`…)
+
+**Service contracts (OpenAPI 3 / Swagger 2, YAML or JSON):**
+- Controllers implementing generated interfaces get their endpoints and summaries from the contract (tag → `XxxApi`, `operationId` → method name, or the generator's name when there is no `operationId`)
+- Calls through generated REST clients are shown as calls to the named outside API
+- Contracts from repo folders, jars, or Maven artifacts in your local Maven repository
 
 **Kotlin:**
 - `.kt` files next to `.java` files; calls are linked across both languages
@@ -281,12 +305,13 @@ No. Both modes are read-only for your project. Your assistant only changes code 
 ```
 skills/
   jvm-compass/            SKILL.md (picks the mode), references/ (code-map.md, mentor.md), mise.toml,
-                          scripts/ (check_python, scan, scan_kotlin, describe, build), assets/viewer.html
+                          scripts/ (check_python, scan, scan_kotlin, contracts, describe, build), assets/viewer.html
 examples/
   demo-shop/              small fictional Spring Boot shop to try it on
   demo-shop-code-map.html the generated map (open in a browser)
   demo-quarkus-shop/      small fictional Quarkus shop (Panache, REST client, messaging, scheduler)
   demo-kotlin-shop/       small fictional Spring Boot shop written in Kotlin
+  demo-contract-shop/     contract-first shop: controllers implement interfaces generated from OpenAPI
 docs/screenshots/
 mise.toml                 Python + dev tasks for this repo (optional)
 ```

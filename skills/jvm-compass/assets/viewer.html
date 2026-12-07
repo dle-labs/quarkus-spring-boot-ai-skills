@@ -216,6 +216,7 @@ function autoDesc(id) {
   const m = M[id];
   if (!m) { const c = C[id]; return c ? (c.doc || LAY(c.layer).short + " " + words(c.name.split(".").pop()) + ".") : ""; }
   if (m.doc) return m.doc;
+  if (m.contract && (m.contract.summary || m.contract.description)) return trunc(m.contract.summary || m.contract.description, 300) + " (from the API contract)";
   if (m.builtin || C[m.cls].layer === "repository") {
     if (REPO_BUILTIN[m.name]) return REPO_BUILTIN[m.name] + (QK ? " (built into Panache)" : " (built into Spring Data)");
     const q = m.name.match(/^(find|get|read|query|search|stream|count|exists|delete|remove)(All|First\d*|Top\d*)?(Distinct)?By(.+)$/);
@@ -323,7 +324,7 @@ function ccard(cid, col, o) {
 function col(title, hint, inner, cls) { return inner ? `<div class="col ${cls || ""}"><h3>${title}</h3>${hint ? `<div class="hint">${hint}</div>` : ""}${inner}</div>` : ""; }
 function linkM(mid, extra) { const m = M[mid]; if (!m) return ""; return `<li><a data-href="${esc(mHref(mid))}">${esc(mName(mid, true))}</a> <small>· ${esc(LAY(C[m.cls].layer).short)}${extra ? " · " + extra : ""}</small></li>`; }
 function linkC(cid) { const c = C[cid]; return c ? `<li><a data-href="${esc(clsHref(cid))}">${esc(c.name)}</a> <small>· ${esc(LAY(c.layer).short)} · ${esc(modName(c.module))}</small></li>` : ""; }
-function extText(e) { return (EXTK[e.kind] || "Calls outside") + (e.target ? ": " + e.target : "") + "  (" + e.type + "." + e.call + ")"; }
+function extText(e) { return (EXTK[e.kind] || "Calls outside") + (e.target ? ": " + e.target : "") + "  (" + e.type + "." + e.call + ")" + (e.summary ? " — " + trunc(e.summary, 120) : ""); }
 
 /* ---------------- state + rendering ---------------- */
 const S = {route: "home", arg: null, arg2: null, sel: null, edges: [], lazy: false};
@@ -491,7 +492,7 @@ function methodPanel(mid) {
       ? (m.name === "<init>" ? "constructor" : "fun " + m.name) + "(" + m.params.map(p => p.name + ": " + p.type).join(", ") + ")" + (m.ret && m.ret !== "Unit" ? ": " + m.ret : "")
       : (m.ret ? m.ret + " " : "") + m.name + "(" + m.params.map(p => p.type + " " + p.name).join(", ") + ")")}</div>
     <h4>What it does</h4>${descHtml(mid)}
-    ${m.endpoint ? `<div class="when"><span class="verb ${m.endpoint.verb}">${m.endpoint.verb}</span> <b>${esc(m.endpoint.path)}</b><br><small>Screens, apps or other systems call this URL to run this function.</small></div>` : ""}
+    ${m.endpoint ? `<div class="when"><span class="verb ${m.endpoint.verb}">${m.endpoint.verb}</span> <b>${esc(m.endpoint.path)}</b><br><small>Screens, apps or other systems call this URL to run this function.</small>${m.contract ? `<br><small>Defined in the API contract <b>${esc(m.contract.title)}</b>${m.contract.operationId ? " · operation " + esc(m.contract.operationId) : ""}${m.contract.deprecated ? " · <b>deprecated</b>" : ""}</small>${m.contract.description && m.contract.description !== m.contract.summary ? `<br><small>${esc(trunc(m.contract.description, 400))}</small>` : ""}` : ""}</div>` : ""}
     ${m.trigger ? `<div class="when">${esc(TRIG[m.trigger.kind] || m.trigger.kind)}: <b>${esc(m.trigger.kind === "scheduled" ? cronText(m.trigger) : m.trigger.detail)}</b>${m.trigger.kind === "scheduled" ? `<br><small>${esc(m.trigger.detail)}</small>` : ""}</div>` : ""}
     ${m.outbound ? `<div class="when">Calls the outside API <b>${esc(m.outbound.verb + " " + m.outbound.path)}</b> on ${esc(c.feign || "")}</div>` : ""}
     ${impl.length ? `<div class="explain">This is only a declaration (interface). The real code is in ${impl.map(x => `<a data-href="${esc(mHref(x))}">${esc(mName(x, true))}</a>`).join(", ")}.</div>` : ""}

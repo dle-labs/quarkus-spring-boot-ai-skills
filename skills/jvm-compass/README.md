@@ -13,6 +13,7 @@ It only runs when you start it yourself: `/jvm-compass map …` or `/jvm-compass
 - `scripts/check_python.py`: verifies Python 3.8+ is available (map mode stops if not)
 - `scripts/scan.py`: parses the Java code (incremental, stdlib only, offline)
 - `scripts/scan_kotlin.py`: the Kotlin parser used by `scan.py` for `.kt` files
+- `scripts/contracts.py`: finds, records and reads OpenAPI service contracts (files, jars, local Maven repo)
 - `scripts/describe.py`: manages descriptions in batches; also `endpoints` and `trace` helpers
 - `scripts/build.py`: writes `.project-map/project-map.html`
 - `assets/viewer.html`: the page template

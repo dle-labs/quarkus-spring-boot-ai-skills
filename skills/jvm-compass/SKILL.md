@@ -34,7 +34,7 @@ Read the **first word** of the arguments:
 
 | First word | Mode |
 |---|---|
-| `map`, `code-map`, `scan`, `update`, `story` | **map** |
+| `map`, `code-map`, `scan`, `update`, `story`, `contracts` | **map** (`contracts`: go to step 1b of the map instructions and review or add service contracts) |
 | `mentor`, `learn`, `teach`, `lesson`, `explain`, `quiz`, `practice`, `review`, `error` | **mentor** |
 
 The rest of the arguments is the request, e.g. `map update` or `mentor what is @Transactional?`.
@@ -52,7 +52,7 @@ Read the instruction file for the chosen mode **in full** (from the table above,
 ## Rules for both modes
 
 - **Never modify the project's source code** unless the user explicitly asks for a change.
-- **Local only.** The scripts use the Python standard library, make no network calls and write only to `<project>/.project-map/`. The learning log lives in the user's home folder, never in the company repo unless the user asks.
+- **Local only.** The scripts use the Python standard library, make no network calls and write only to `<project>/.project-map/`. They may read contract jars from the local Maven repository, never download anything. The learning log lives in the user's home folder, never in the company repo unless the user asks.
 - **Detect the stack first** (build files and imports): Spring Boot or Quarkus, Java or Kotlin or both, the framework version, and `javax.*` or `jakarta.*`. Use the right words and examples for that stack.
 - The two modes share data: if `.project-map/data.json` and `descriptions.json` exist, mentor mode uses them to find examples, callers and flows quickly.
 - Write in the language the user writes to you in.

@@ -979,6 +979,21 @@ def main():
         return f
 
     synthetic = {}
+    # ---------- service contracts (OpenAPI), recorded in .project-map/config.json by contracts.py
+    import contracts as CT
+    ct_ops, ct_sources = CT.read_operations(root)
+    ct_index = {}
+    for op in ct_ops:
+        if op["method"]:
+            for api in op["apis"]:
+                ct_index.setdefault((api, op["method"]), op)
+    ct_apis = {k[0] for k in ct_index}
+    ct_stats = {"server": 0, "client": 0}
+
+    def ct_info(op):
+        return {"title": op["title"], "operationId": op["operationId"], "summary": op["summary"],
+                "description": op["description"], "spec": op["spec"], "tag": op["tags"][0],
+                "deprecated": op["deprecated"]}
     companion_of = {}
     for fq, c in classes.items():
         if c.get("companion") and c["parent"]:
@@ -1060,6 +1075,13 @@ def main():
                                 out_calls.append({"to": tid, "line": call["l"]})
                     continue
                 st = simple_type(ttype) if ttype else ""
+                if st in ct_apis and (st, name) in ct_index:  # call through a client generated from a contract
+                    op = ct_index[(st, name)]
+                    ext.append({"kind": "http", "type": st, "call": name,
+                                "target": "%s: %s %s" % (op["title"], op["verb"], op["base"] + op["path"]),
+                                "summary": op["summary"] or op["description"], "contract": True, "line": call["l"]})
+                    ct_stats["client"] += 1
+                    continue
                 if st in NOTABLE and name not in ("toString", "hashCode", "equals"):
                     tgt = chan_of.get(r) or call.get("s")
                     ext.append({"kind": NOTABLE[st], "type": st, "call": name, "target": tgt,
@@ -1172,6 +1194,44 @@ def main():
             if "snippet" in m:
                 om["snippet"] = m["snippet"]
             out_methods[m["_id"]] = om
+    # ---------- endpoints from contracts: controllers implementing generated XxxApi interfaces
+    if ct_index:
+        server_apis = set()
+        for fq, c in classes.items():
+            apis = [simple_type(i) for i in c["implements"] if simple_type(i) in ct_apis and not resolve_type(i, c)]
+            for m in meth_by_cls[fq]:
+                om = out_methods[m["_id"]]
+                if om["ctor"] or om.get("endpoint"):
+                    continue
+                for api in apis:
+                    op = ct_index.get((api, m["name"]))
+                    if op:
+                        om["endpoint"] = {"verb": op["verb"], "path": op["base"] + op["path"]}
+                        om["contract"] = ct_info(op)
+                        server_apis.add(api)
+                        ct_stats["server"] += 1
+                        break
+            if apis:
+                out_classes[fq]["contracts"] = sorted({ct_index[k]["title"] for k in ct_index if k[0] in apis})
+        # controllers that don't implement the interface directly (delegate pattern): unique method-name match
+        by_method = {}
+        for (api, meth), op in ct_index.items():
+            if api in server_apis or not any(e.get("type") == api for m in out_methods.values() for e in m.get("ext", [])):
+                by_method.setdefault(meth, []).append(op)
+        for fq, c in classes.items():
+            if c["layer"] != "controller":
+                continue
+            for m in meth_by_cls[fq]:
+                om = out_methods[m["_id"]]
+                if om["ctor"] or om.get("endpoint") or "public" not in om["mods"]:
+                    continue
+                cands = by_method.get(m["name"], [])
+                if len(cands) == 1:
+                    op = cands[0]
+                    om["endpoint"] = {"verb": op["verb"], "path": op["base"] + op["path"]}
+                    om["contract"] = ct_info(op)
+                    ct_stats["server"] += 1
+
     # ---------- link Feign clients to the API they call in another service of this repo
     norm = lambda p: re.sub(r"\{[^}]*\}", "{}", (p or "/").rstrip("/") or "/")  # noqa: E731
     eps = [(om["cls"], om["endpoint"]["verb"], norm(om["endpoint"]["path"]), mid2)
@@ -1258,6 +1318,8 @@ def main():
             "javaFiles": len(files), "reparsed": reparsed, "groups": groups if multi else [],
             "apps": apps, "modes": mode_of, "basePackages": group_base, "springBoot": ver["springBoot"],
             "quarkus": ver["quarkus"], "framework": framework, "kotlin": ver["kotlin"],
+            "contracts": [dict(s, operationsTotal=s["operations"]) for s in ct_sources],
+            "contractMatches": ct_stats,
             "languages": {"java": sum(1 for f in files if f.endswith(".java")),
                           "kotlin": sum(1 for f in files if f.endswith(".kt"))},
             "java": ver["java"], "buildTool": ver["buildTool"],
@@ -1288,6 +1350,14 @@ def main():
         print("Quarkus %s, Java %s, %s imports." % (ver["quarkus"] or "?", ver["java"] or "?", meta["namespace"] or "?"))
     else:
         print("Spring Boot %s, Java %s, %s imports." % (ver["springBoot"] or "?", ver["java"] or "?", meta["namespace"] or "?"))
+    if ct_sources:
+        print("Service contracts: %d source(s), %d operations; %d controller functions got their endpoint, "
+              "%d calls go through generated clients." % (len(ct_sources), len(ct_ops), ct_stats["server"], ct_stats["client"]))
+        for src in ct_sources:
+            for prob in src["problems"]:
+                print("  ! %s: %s" % (src["source"], prob))
+    elif not os.path.isfile(os.path.join(out, "config.json")) or "contracts" not in CT.load_config(root):
+        print("Service contracts: not set up yet (see contracts.py discover).")
     if linked:
         print("Linked %d Feign / REST client calls to the API they call in another service." % linked)
     if prev:
