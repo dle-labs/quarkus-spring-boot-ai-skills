@@ -5,6 +5,7 @@ __pycache__/
 **/.project-map/data.json
 **/.project-map/cache.json
 **/.project-map/history.json
-**/.project-map/pending.json
-**/.project-map/answers.json
+**/.project-map/pending*.json
+**/.project-map/answers*.json
+**/.project-map/descriptions.lock
 **/.project-map/project-map.html

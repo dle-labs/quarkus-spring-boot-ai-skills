@@ -8,14 +8,15 @@ only new or changed code shows up as pending.
 
 Commands:
   status   <root>                          counts: described / pending / out of date, per tier
-  pending  <root> [--limit 40] [--scope core|all] [--tier simple|complex|all] [--name NAME]
+  pending  <root> [--limit 40] [--scope core|all] [--tier simple|complex|all] [--name NAME] [--shard I/N]
                                            writes .project-map/pending.json (or pending-NAME.json): a batch
   apply    <root> [--file F | --name NAME] merges {"id": "description", ...} from answers.json (or
                                            answers-NAME.json) into descriptions.json
 
-Tiers let two workers describe at the same time, each with its own --name:
-  simple   data shapes, entities, mappers, repositories, config, errors, utilities (a small model is enough)
-  complex  entry points, services, connectors, components, then modules and the app overview
+Tiers and shards let several workers describe at the same time, each with its own --name:
+  simple   classes and ordinary functions, whatever their layer (a small model is enough)
+  complex  long functions and functions with several outside calls, then modules and the app overview
+  --shard 1/2 and --shard 2/2 split one tier between two workers without overlap.
   endpoints <root>                         lists every API endpoint and its handler
   trace    <root> <text> [--depth 6]       prints the call tree of a function (match by id substring)
 """
@@ -34,18 +35,45 @@ if sys.version_info < (3, 8):  # keep this check before anything that needs a ne
 OUT_DIR = ".project-map"
 CORE_LAYERS = {"controller", "service", "listener", "scheduler", "client", "security", "errorhandler", "component"}
 NO_METHOD_LAYERS = {"entity", "model", "exception"}
-SIMPLE_LAYERS = {"model", "entity", "mapper", "repository", "config", "exception", "util", "other"}
+# A function goes to the complex tier only when it is long or talks to several outside systems. The layer
+# does not decide it: in a blind test on a Spring Boot project, a small model described service, listener and
+# client functions as accurately as a larger one, while about a third of those "service" functions were
+# trivial helpers.
+COMPLEX_MIN_LINES = 30
+COMPLEX_MIN_OUTSIDE_CALLS = 2
 
 
 def tier_of(data, i, k):
-    """'simple' for data shapes and plumbing, 'complex' for behaviour (and modules / app)."""
+    """'complex' for long or outside-heavy functions and for modules / app, 'simple' for the rest."""
     if k == "class":
-        layer = data["classes"][i]["layer"]
-    elif k == "function":
-        layer = data["classes"][data["methods"][i]["cls"]]["layer"]
-    else:
-        return "complex"
-    return "simple" if layer in SIMPLE_LAYERS else "complex"
+        return "simple"
+    if k == "function":
+        m = data["methods"][i]
+        span = (m.get("endLine") or m["line"]) - m["line"]
+        if span >= COMPLEX_MIN_LINES or len(m.get("ext") or []) >= COMPLEX_MIN_OUTSIDE_CALLS:
+            return "complex"
+        return "simple"
+    return "complex"
+
+
+def in_shard(i, shard):
+    """Stable split of ids between workers: shard is (index, count) with index counted from 1."""
+    if not shard:
+        return True
+    idx, count = shard
+    return int(hashlib.sha1(i.encode()).hexdigest()[:8], 16) % count == idx - 1
+
+
+def parse_shard(text):
+    if not text:
+        return None
+    try:
+        idx, count = (int(x) for x in text.split("/"))
+    except ValueError:
+        sys.exit("--shard must look like 1/2")
+    if not 1 <= idx <= count:
+        sys.exit("--shard index must be between 1 and the shard count, e.g. 1/2 or 2/2")
+    return idx, count
 
 
 def batch_file(out, kind, name):
@@ -228,20 +256,21 @@ def cmd_pending(a):
     # modules and app go last: they need the class descriptions of every tier first
     first = [q for q in queue if q[1] in ("class", "function")]
     later = [q for q in queue if q[1] not in ("class", "function")]
-    mine = [q for q in first if a.tier == "all" or tier_of(data, q[0], q[1]) == a.tier]
+    shard = parse_shard(a.shard)
+    mine = [q for q in first if (a.tier == "all" or tier_of(data, q[0], q[1]) == a.tier) and in_shard(q[0], shard)]
     waiting = None
     if mine:
         batch = mine[:a.limit]
-    elif first:  # only the other tier's items are left
+    elif first:  # only the other tier's (or other shards') items are left
         batch = []
         waiting = len(first)
-    elif a.tier == "simple":
+    elif a.tier == "simple" or shard and shard[0] != 1:  # modules and the app are written by one worker only
         batch = []
     else:  # modules first; the app overview is written from the module descriptions
         mods = [q for q in later if q[1] == "module"]
         batch = mods[:a.limit] if mods else later[:a.limit]
     queue = [q for q in queue if a.tier == "all" or q[1] not in ("class", "function") and a.tier == "complex"
-             or q[1] in ("class", "function") and tier_of(data, q[0], q[1]) == a.tier]
+             or q[1] in ("class", "function") and tier_of(data, q[0], q[1]) == a.tier and in_shard(q[0], shard)]
     items = [item_payload(data, desc, i, k) for i, k, h in batch]
     for it, (i, k, h) in zip(items, batch):
         if i in desc:
@@ -251,8 +280,10 @@ def cmd_pending(a):
     print("%d items in this batch (%d out of date), %d more after it. Wrote %s" %
           (len(batch), sum(1 for b in batch if b in stale), len(queue) - len(batch), pp))
     if waiting:
-        print("Nothing for tier '%s' right now: %d items of the other tier are still pending. Modules and the app "
-              "overview come after them." % (a.tier, waiting))
+        print("Nothing for tier '%s'%s right now: %d items of other tiers or shards are still pending. Modules and "
+              "the app overview come after them." % (a.tier, " shard " + a.shard if shard else "", waiting))
+    elif not batch and shard and shard[0] != 1 and a.tier != "simple" and later:
+        print("Nothing for shard %s: the modules and the app overview are written by shard 1." % a.shard)
     elif not batch:
         print("Nothing to describe - all done for scope '%s'%s." % (a.scope, "" if a.tier == "all" else ", tier '%s'" % a.tier))
 
@@ -361,7 +392,9 @@ def main():
     p = sub.add_parser("pending"); p.add_argument("root"); p.add_argument("--limit", type=int, default=40)
     p.add_argument("--scope", default="core", choices=["core", "all"])
     p.add_argument("--tier", default="all", choices=["simple", "complex", "all"])
-    p.add_argument("--name", help="worker name: uses pending-NAME.json / answers-NAME.json"); p.set_defaults(f=cmd_pending)
+    p.add_argument("--name", help="worker name: uses pending-NAME.json / answers-NAME.json")
+    p.add_argument("--shard", help="I/N: take only this worker's share of the tier, e.g. 1/2")
+    p.set_defaults(f=cmd_pending)
     p = sub.add_parser("apply"); p.add_argument("root"); p.add_argument("--file"); p.add_argument("--name")
     p.add_argument("--scope", default="core", choices=["core", "all"]); p.set_defaults(f=cmd_apply)
     p = sub.add_parser("endpoints"); p.add_argument("root"); p.set_defaults(f=cmd_endpoints)

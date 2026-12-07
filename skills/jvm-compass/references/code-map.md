@@ -82,22 +82,27 @@ Read the printed summary to the user in one or two lines (classes, functions, AP
 $PY $SKILL/scripts/describe.py status <root>
 ```
 `status` shows what is left, split into two **tiers**:
-- **simple:** data shapes, entities, mappers, repositories, config, errors, utilities. A small, fast model describes these well.
-- **complex:** entry points, services, connectors, components, and at the end the modules and the app overview. These need a capable model, because their descriptions must name side effects (database, messages, outside APIs, transactions).
+- **simple:** all classes, and functions of normal length, whatever their layer (controllers, services and listeners included). A small, fast model describes these well: in a blind test on a Spring Boot project, Haiku described service, listener and client functions as accurately as Sonnet, naming the same side effects.
+- **complex:** long functions (30+ lines) and functions with several outside calls, then at the end the modules and the app overview. Those need a model that keeps much code, or many class descriptions, in view at once. Usually well under 10% of the items.
 
 **Scope.** Default `--scope core` = every class, plus functions of controllers, services, listeners, jobs, clients, filters, error handlers and components (skipping tiny private helpers and plain getters/setters). Everything else gets an automatic summary in the page from its name and Javadoc. `--scope all` also covers repositories' custom queries, mappers, config and all private helpers.
 
-**Big codebases.** If more than ~600 items are pending on a first run, tell the user the numbers per tier and ask: describe everything now, or only the entry points and services now (complex tier) and the rest later ("continue the code map descriptions")? Whichever they choose, build the page (step 5) as soon as the first batches are saved so they can start using it, and rebuild at the end.
+**Big codebases.** If more than ~600 items are pending on a first run, tell the user the number and ask: describe everything now, or only `--scope core` now and the rest later ("continue the code map descriptions")? Whichever they choose, build the page (step 5) as soon as the first batches are saved so they can start using it, and rebuild at the end.
 
 **Who writes the descriptions.** The workers follow [describing.md](describing.md), which has the loop and the writing rules.
-- **If you can start subagents with a model of your choice** (Claude Code's Agent tool, `model` parameter), don't describe in this conversation. Start two workers **at the same time**, each with a self-contained prompt that gives `$PY`, `$SKILL`, `<root>`, the tier, a worker name, the batch size, the scope, the language the user writes in, and says: "Read `$SKILL/references/describing.md` and follow it."
+- **If you can start subagents with a model of your choice** (Claude Code's Agent tool, `model` parameter), don't describe in this conversation. Start the workers **at the same time**, each with a self-contained prompt that gives `$PY`, `$SKILL`, `<root>`, the tier, the shard, a worker name, the batch size, the maximum number of batches, the scope, the language the user writes in, and says: "Read `$SKILL/references/describing.md` and follow it."
 
-  | Worker | Model | Arguments |
-  |---|---|---|
-  | simple | `haiku` | `--tier simple --name simple --limit 80` |
-  | complex | `sonnet` (`opus` in deep mode) | `--tier complex --name complex --limit 40` |
+  | Worker | Model | Arguments | Max batches |
+  |---|---|---|---|
+  | simple-1 | `haiku` | `--tier simple --shard 1/2 --name simple-1 --limit 60` | 4 |
+  | simple-2 | `haiku` | `--tier simple --shard 2/2 --name simple-2 --limit 60` | 4 |
+  | complex | `sonnet` (`opus` in deep mode) | `--tier complex --name complex --limit 20` | 4 |
 
-  Both can run at once: each uses its own batch files, and `apply` locks `descriptions.json` while it saves. The complex worker stops early with "Nothing for tier 'complex' right now" while simple items are still pending; modules and the app overview come only after both tiers are done. So when both workers have reported, start the complex worker once more (same arguments) to write the modules and the overview. Skip a worker whose tier has nothing to do.
+  With fewer than ~300 simple items pending, start one simple worker without `--shard`. All can run at once: each uses its own batch files, the shards never pick the same items, and `apply` locks `descriptions.json` while it saves.
+
+  **Keep each worker short.** A worker stops after its maximum number of batches and says whether items are left. Then start a **new** worker with the same arguments; never send more work to the old one. Its whole conversation is re-read on every step, so a long-lived worker costs more with each batch (in a real run this was ~80% of the total cost), and Haiku is billed at a higher rate once a prompt passes 100K tokens. Four batches keep a worker well below that.
+
+  The complex worker stops early with "Nothing for tier 'complex' right now" while simple items are still pending; modules and the app overview come only after both tiers are done. So when the simple tier is empty, start the complex worker once more (same arguments) to write the modules and the overview. Skip a worker whose tier has nothing to do.
 - **Otherwise** (other tools, or subagents not available): run the loop from [describing.md](describing.md) yourself with `--tier all` and the default file names (drop `--name`).
 
 Workers reply with one line each. Report progress to the user from `describe.py status`, not from the workers' text.

@@ -1,19 +1,21 @@
 # Writing code map descriptions (worker instructions)
 
-(Part of the jvm-compass skill, map mode. You are describing code so that someone who does not know it can understand the project from the map. Your instructions name: `$PY` (the Python command), `$SKILL` (the skill folder), `<root>` (the project), the **tier**, a **worker name**, a **batch size**, the **scope** and the **language** to write in.)
+(Part of the jvm-compass skill, map mode. You are describing code so that someone who does not know it can understand the project from the map. Your instructions name: `$PY` (the Python command), `$SKILL` (the skill folder), `<root>` (the project), the **tier**, a **worker name**, a **batch size**, the **scope**, the **language** to write in, and maybe a **shard** (e.g. `1/2`) and a **maximum number of batches**.)
 
 ## The loop
 
 Repeat until the stop condition below:
 ```bash
-$PY $SKILL/scripts/describe.py pending <root> --tier <tier> --name <name> --limit <batch size> --scope <scope>
+$PY $SKILL/scripts/describe.py pending <root> --tier <tier> --name <name> --limit <batch size> --scope <scope> [--shard <shard>]
 #   -> read <root>/.project-map/pending-<name>.json
 #   -> write <root>/.project-map/answers-<name>.json   {"<id>": "description", ...}
 $PY $SKILL/scripts/describe.py apply <root> --name <name> --scope <scope>
 ```
 Use each item's exact `id` as the key and answer every item in the batch. Write the answers file in one go (a JSON object); don't print the descriptions in your reply.
 
-**Stop** when `pending` prints "Nothing to describe" or "Nothing for tier … right now". Then reply with one line: how many descriptions you saved, and anything that went wrong. Nothing else: the person who started you reads only that line.
+**Stop** when `pending` prints "Nothing to describe", "Nothing for tier … right now" or "Nothing for shard …", **or** when you have applied the maximum number of batches your instructions name. Then reply with one line: how many descriptions you saved, whether items are left (the "more after it" count of the last `pending`), and anything that went wrong. Nothing else: the person who started you reads only that line.
+
+The batch limit is there on purpose: every batch stays in your context and is re-read on each later step, so a long-running worker gets slower and more expensive with every batch. A fresh worker continues where you stopped.
 
 If `apply` reports unknown ids, you mistyped them: fix the keys and run `apply` again. Never edit `descriptions.json` or any project file yourself.
 
