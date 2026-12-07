@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.4.1</version>
+  </parent>
+  <groupId>com.acme</groupId>
+  <artifactId>demo-contract-shop</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <properties>
+    <java.version>21</java.version>
+    <openapi-generator.version>7.10.0</openapi-generator.version>
+  </properties>
+  <dependencies>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-data-jpa</artifactId></dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <!-- The controllers' interfaces and the partner client are generated from the contracts:
+           the hand-written code only "implements OrdersApi" and calls "PaymentsApi". -->
+      <plugin>
+        <groupId>org.openapitools</groupId>
+        <artifactId>openapi-generator-maven-plugin</artifactId>
+        <version>${openapi-generator.version}</version>
+        <executions>
+          <execution>
+            <id>shop-api</id>
+            <goals><goal>generate</goal></goals>
+            <configuration>
+              <inputSpec>${project.basedir}/src/main/resources/openapi/shop-api.yaml</inputSpec>
+              <generatorName>spring</generatorName>
+              <apiPackage>com.acme.cshop.api</apiPackage>
+              <modelPackage>com.acme.cshop.api.model</modelPackage>
+              <configOptions><interfaceOnly>true</interfaceOnly><useSpringBoot3>true</useSpringBoot3></configOptions>
+            </configuration>
+          </execution>
+          <execution>
+            <id>payments-client</id>
+            <goals><goal>generate</goal></goals>
+            <configuration>
+              <inputSpec>${project.basedir}/src/main/resources/openapi/payments-client.yaml</inputSpec>
+              <generatorName>java</generatorName>
+              <library>restclient</library>
+              <apiPackage>com.acme.payments.api</apiPackage>
+              <modelPackage>com.acme.payments.model</modelPackage>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

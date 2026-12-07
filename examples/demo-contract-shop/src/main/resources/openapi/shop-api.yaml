@@ -1,0 +1,48 @@
+openapi: 3.0.3
+info:
+  title: Shop API
+  version: 1.0.0
+servers:
+  - url: https://shop.example.com/api/v1
+paths:
+  /orders:
+    post:
+      tags: [orders]
+      operationId: placeOrder
+      summary: Place an order
+      description: >
+        Reserves the items, charges the customer through the payment provider
+        and returns the new order.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlaceOrderRequest' }
+      responses:
+        '201': { description: Created }
+  /orders/{orderId}:
+    get:
+      tags:
+        - orders
+      operationId: getOrder
+      summary: "Get one order, \
+        including its status"
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: OK }
+  /orders/{orderId}/items:
+    get:
+      tags: [orders]
+      summary: List the items of an order
+      responses:
+        '200': { description: OK }
+components:
+  schemas:
+    PlaceOrderRequest:
+      type: object
+      properties:
+        sku: { type: string }
+        quantity: { type: integer }

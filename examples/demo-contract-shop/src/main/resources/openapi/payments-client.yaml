@@ -1,0 +1,23 @@
+{
+  "openapi": "3.0.1",
+  "info": { "title": "Payment Provider API", "version": "2.3" },
+  "servers": [ { "url": "https://pay.example.com" } ],
+  "paths": {
+    "/payments": {
+      "post": {
+        "tags": ["payments"],
+        "operationId": "createPayment",
+        "summary": "Charge a customer",
+        "responses": { "201": { "description": "Payment created" } }
+      }
+    },
+    "/payments/{id}/refund": {
+      "post": {
+        "tags": ["payments"],
+        "operationId": "refundPayment",
+        "summary": "Refund a payment in full",
+        "responses": { "200": { "description": "Refunded" } }
+      }
+    }
+  }
+}

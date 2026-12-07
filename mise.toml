@@ -11,7 +11,7 @@ description = "Scan and build the code maps for all demo projects"
 depends = ["check-python"]
 run = """
 S=skills/jvm-compass/scripts
-for d in demo-shop demo-quarkus-shop demo-kotlin-shop; do
+for d in demo-shop demo-quarkus-shop demo-kotlin-shop demo-contract-shop; do
   python $S/scan.py examples/$d && python $S/build.py examples/$d
 done
 """

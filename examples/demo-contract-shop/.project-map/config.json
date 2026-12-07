@@ -1,0 +1,7 @@
+{
+  "contracts": [
+    {
+      "path": "src/main/resources/openapi"
+    }
+  ]
+}
