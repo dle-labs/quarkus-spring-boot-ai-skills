@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Spring Boot code map - description helper (stdlib only, offline).
+JVM Compass code map - description helper (stdlib only, offline).
 
 Keeps .project-map/descriptions.json: one plain-English description per class, function, module and
 for the whole app. Each description remembers the code hash it was written for, so after a re-scan
@@ -25,6 +25,12 @@ OUT_DIR = ".project-map"
 CORE_LAYERS = {"controller", "service", "listener", "scheduler", "client", "security", "errorhandler", "component"}
 NO_METHOD_LAYERS = {"entity", "model", "exception"}
 
+
+
+def kotlin_sig(m):
+    params = ", ".join("%s: %s" % (p["name"], p["type"]) for p in m["params"])
+    name = "constructor" if m["name"] == "<init>" else "fun " + m["name"]
+    return "%s(%s)%s" % (name, params, (": " + m["ret"]) if m["ret"] and m["ret"] != "Unit" else "")
 
 def load(root):
     out = os.path.join(root, OUT_DIR)
@@ -129,7 +135,9 @@ def item_payload(data, desc, i, k):
         m = data["methods"][i]
         return {"id": i, "kind": "function", "class": data["classes"][m["cls"]]["name"],
                 "classLayer": data["classes"][m["cls"]]["layer"],
-                "signature": "%s %s(%s)" % (m["ret"], m["name"], ", ".join("%s %s" % (p["type"], p["name"]) for p in m["params"])),
+                "signature": kotlin_sig(m) if data["classes"][m["cls"]].get("lang") == "kotlin" else
+                             "%s %s(%s)" % (m["ret"], m["name"], ", ".join("%s %s" % (p["type"], p["name"]) for p in m["params"])),
+                "language": data["classes"][m["cls"]].get("lang", "java"),
                 "annotations": m.get("annArgs") or m["anns"], "endpoint": m.get("endpoint"),
                 "trigger": m.get("trigger"), "javadoc": m.get("doc") or None,
                 "calls": [short(c["to"]) for c in m["calls"]],

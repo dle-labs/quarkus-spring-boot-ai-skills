@@ -1,11 +1,8 @@
----
-name: spring-boot-code-map
-description: Build or update a clickable offline HTML map of a Spring Boot / Java codebase - modules, classes, every function, who calls what, APIs, jobs, Kafka, plain-English descriptions. Use to understand code or prepare a user story.
----
+# Map mode: the code map
 
-# Spring Boot Code Map
+(Part of the jvm-compass skill. `$SKILL` is the skill folder, the one containing `SKILL.md`.)
 
-Turns a Spring Boot (Java) codebase into **one offline HTML page** that someone who does not know the code can click through:
+Turns a Spring Boot or Quarkus codebase (Java, Kotlin or both) into **one offline HTML page** that someone who does not know the code can click through:
 
 **Whole system → module → class → single function → everything it calls (and who calls it) → full flow trace**, with a short plain-English description on every box, plus pages for all APIs/jobs, guided business flows and "what changed since last time".
 
@@ -13,10 +10,10 @@ Running the skill again **updates** the same page: only changed files are re-par
 
 ## Ground rules
 
-- **Local only.** The three scripts use the Python standard library, make no network calls and write only to `<project>/.project-map/`. The HTML page loads nothing from the internet.
+- **Local only.** The scripts use the Python standard library, make no network calls and write only to `<project>/.project-map/`. The HTML page loads nothing from the internet.
 - **Never modify the project's source code.** Read it, never edit, format or "fix" it.
 - Descriptions are written by you (Claude) from the code. They are stored in `.project-map/descriptions.json` on the user's machine.
-- Scripts live in the `scripts/` folder next to this SKILL.md (call it `$SKILL`). Use `python3` (on Windows: `python` or `py`). Python 3.8+ is enough.
+- Scripts live in `$SKILL/scripts/`. Use `python3` (on Windows: `python` or `py`). Python 3.8+ is enough.
 
 ## Files it keeps in `<project>/.project-map/`
 
@@ -31,6 +28,7 @@ Running the skill again **updates** the same page: only changed files are re-par
 
 ## Workflow (first run and every update are the same steps)
 
+
 ### 1. Find the project root
 The folder containing the root `pom.xml` / `build.gradle` (or the repo root holding several services). If the user's folder holds several unrelated repos, ask which one. Multi-module builds and several microservices in one repo are handled automatically.
 
@@ -38,9 +36,9 @@ The folder containing the root `pom.xml` / `build.gradle` (or the repo root hold
 ```bash
 python3 $SKILL/scripts/scan.py <root>
 ```
-Options: `--exclude generated,legacy-batch` (skip path parts, e.g. generated code), `--group-by package|name` (override how modules are formed), `--base-package com.acme`, `--no-snippets` (don't embed code in the page), `--include-tests`.
+Options: `--framework auto|spring|quarkus` (auto-detected from the build file and imports; only changes the page's wording, both frameworks' annotations are always understood), `--exclude generated,legacy-batch` (skip path parts, e.g. generated code), `--group-by package|name` (override how modules are formed), `--base-package com.acme`, `--no-snippets` (don't embed code in the page), `--include-tests`.
 
-Read the printed summary to the user in one or two lines (classes, functions, APIs, modules, Spring Boot/Java version, and on re-runs what changed). If a large share of classes is generated code (MyBatis generator, OpenAPI, protobuf), suggest re-running with `--exclude`.
+Read the printed summary to the user in one or two lines (classes, functions, APIs, modules, Spring Boot or Quarkus version, Java version, and on re-runs what changed). If a large share of classes is generated code (MyBatis generator, OpenAPI, protobuf), suggest re-running with `--exclude`.
 
 ### 3. Write descriptions (the batch loop)
 ```bash
@@ -60,7 +58,7 @@ Order is automatic: classes and functions first (entry points first), then modul
 **How to write a description** (this is what the user reads instead of code):
 - 1–2 sentences, at most ~40 words, plain business language. Say **what it does and why**, not how the Java works.
 - Mention side effects a reader must know: saves/deletes in the database, sends Kafka/JMS messages (name the topic), calls an outside API (name it), sends email, runs in a transaction, needs a role, throws when something is missing.
-- Use names from the code where they help ("the order-events topic", "Razorpay"), not class jargon ("autowired bean", "DTO mapping via stream").
+- Use names from the code where they help ("the order-events topic", "Razorpay"), not class jargon ("autowired bean", "injected CDI bean", "DTO mapping via stream").
 - Classes: their role in the business. Modules: what area of the business they cover. App: what the whole system does for whom, in 2–4 sentences.
 - Don't invent behaviour the code doesn't show. If the code is unclear, say what it visibly does.
 - Write in the language the user writes to you in.
@@ -100,6 +98,8 @@ When the user describes a story or asks "where would I change X", use the map da
 3. Answer with the flow in plain words, then the functions likely to change (`Class.function()`, file:line), similar existing features to copy, and risks (transactions, Kafka consumers, other services calling it). Point to the page location, e.g. `project-map.html#/t/<url-encoded function id>` or `#/c/<class id>/<function id>`.
 
 ## What the scanner understands (and its limits)
-- Spring stereotypes and naming: controllers, services (interface → single implementation is followed automatically), JPA/Mongo/MyBatis repositories (Spring Data queries like `findByStatusAndCreatedAtBefore` are explained automatically), Feign clients (linked to the matching API in another service of the same repo), `@Scheduled`, `@KafkaListener`/JMS/Rabbit/`@EventListener`, filters, `@ControllerAdvice`, entities, DTOs, Lombok classes.
+- **Spring:** stereotypes and naming: controllers, services (interface → single implementation is followed automatically), JPA/Mongo/MyBatis repositories (Spring Data queries like `findByStatusAndCreatedAtBefore` are explained automatically), Feign clients (linked to the matching API in another service of the same repo), `@Scheduled`, `@KafkaListener`/JMS/Rabbit/`@EventListener`, filters, `@ControllerAdvice`, entities, DTOs, Lombok classes.
 - Outside calls via `KafkaTemplate`, `RestTemplate`, `WebClient`, `JdbcTemplate`, `JavaMailSender`, Redis, Mongo, AWS SDK, etc. Topic or URL literals are captured when written inline.
-- Java only (not Kotlin/Groovy). Calls made through reflection, AOP aspects, Spring events picked up by type, lambdas stored in variables, or interfaces with several implementations may not be linked. Say so if the user asks why a call is missing. Line numbers come from the scanned version of each file.
+- **Quarkus:** JAX-RS resources (`@Path` + `@GET`/`@POST`/…, class- and method-level paths), reactive routes (`@Route`/`@RouteBase`), CDI beans (`@ApplicationScoped`, `@Singleton`, `@RequestScoped`, `@Inject`), Panache repositories (`PanacheRepository`, `PanacheRepositoryBase`, Mongo variants) and active-record entities (`PanacheEntity`; `Order.findById`, `order.persist()` are shown as built-in queries), MicroProfile REST clients (`@RegisterRestClient`, linked like Feign clients), `@Scheduled(every=…/cron=…)`, SmallRye Reactive Messaging (`@Incoming`, `Emitter` with its `@Channel` name), Vert.x `@ConsumeEvent`, CDI observers (`@Observes StartupEvent` etc.), `ExceptionMapper`/`@ServerExceptionMapper`, `ContainerRequestFilter`/`@ServerRequestFilter`, `@ConfigMapping`, `@QuarkusMain`. Outside calls via `Mailer`, `EventBus`, reactive SQL pools, Redis/Mongo clients.
+- **Kotlin:** `.kt` files are parsed alongside `.java` (mixed projects work, calls are linked across both languages). Constructor injection (`class X(private val repo: Repo)`), properties, data classes, `object`/`companion object` (`Order.findPending()` is found in the companion), expression bodies, top-level functions (shown as a `FileNameKt` class, like the Kotlin compiler names them), `?.`/`!!` calls, `@field:` annotation targets, Panache Kotlin (`PanacheCompanion`). Types the code leaves to inference are only known when written (`val x: Order = …`) or for constructor calls (`val x = Order(…)`), so calls on inferred locals, extension functions and scope functions (`let`, `apply`) are linked less often than in Java.
+- Not supported: Groovy, Scala, Kotlin script files (`.kts`). Calls made through reflection, AOP aspects / CDI interceptors, Spring events picked up by type, lambdas stored in variables, or interfaces with several implementations may not be linked. Say so if the user asks why a call is missing. Line numbers come from the scanned version of each file.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Spring Boot code map - page builder (stdlib only, offline).
+JVM Compass code map - page builder (stdlib only, offline).
 
 Combines .project-map/data.json + descriptions.json + flows.json with the viewer template and writes
 one self-contained file: .project-map/project-map.html (no internet needed to open it).

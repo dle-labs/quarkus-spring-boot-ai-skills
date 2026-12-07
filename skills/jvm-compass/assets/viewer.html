@@ -146,33 +146,35 @@ const D = window.__DATA__;
 const C = D.classes, M = D.methods, DESC = D.desc || {}, META = D.meta;
 const MODS = {}; D.modules.forEach(m => MODS[m.id] = m);
 const MULTI = (D.meta.groups || []).length > 1;
+const QK = META.framework === "quarkus";
+const FW = QK ? "Quarkus" : "Spring";
 const modName = id => { const m = MODS[id]; if (!m) return id || ""; return MULTI && m.group ? m.group + " › " + m.name : m.name; };
 
 /* ---------------- vocabulary ---------------- */
 const LAYERS = {
   controller:{label:"API entry (Controller)",short:"API entry",color:"#2563eb",col:"entry",explain:"Receives requests from screens, apps or other systems (REST APIs) and passes them on. It should not contain business rules."},
-  listener:{label:"Message listener",short:"Listener",color:"#7c3aed",col:"entry",explain:"Waits for messages (Kafka, JMS, RabbitMQ, events) and reacts to them. Work arrives here without anyone calling an API."},
-  scheduler:{label:"Scheduled job",short:"Timer job",color:"#0d9488",col:"entry",explain:"Runs automatically at set times (cron / fixed rate). Nobody clicks anything; the clock starts it."},
+  listener:{label:"Message listener",short:"Listener",color:"#7c3aed",col:"entry",explain:"Waits for messages (Kafka, JMS, RabbitMQ, message channels, events) and reacts to them. Work arrives here without anyone calling an API."},
+  scheduler:{label:"Scheduled job",short:"Timer job",color:"#0d9488",col:"entry",explain:"Runs automatically at set times (cron / fixed rate / every N minutes). Nobody clicks anything; the clock starts it."},
   security:{label:"Security / filter",short:"Filter",color:"#dc2626",col:"entry",explain:"Runs before requests reach the API entry points: checks login, tokens, permissions, logging."},
   errorhandler:{label:"Error handler",short:"Errors",color:"#be123c",col:"entry",explain:"Turns errors thrown anywhere into clean HTTP responses (status code + message)."},
   service:{label:"Business logic (Service)",short:"Service",color:"#16a34a",col:"logic",explain:"The 'brain': business rules and decisions live here. Services coordinate repositories, clients and other services."},
-  component:{label:"Helper component",short:"Component",color:"#65a30d",col:"logic",explain:"A Spring-managed helper with a focused job, e.g. validation or calculations."},
+  component:{label:"Helper component",short:"Component",color:"#65a30d",col:"logic",explain:"A " + FW + "-managed helper with a focused job, e.g. validation or calculations."},
   mapper:{label:"Mapper / converter",short:"Mapper",color:"#84cc16",col:"logic",explain:"Converts data from one shape to another, e.g. database record to API response."},
-  repository:{label:"Database access (Repository)",short:"Repository",color:"#d97706",col:"data",explain:"Reads and writes one kind of data in the database. Spring often writes the query for you from the function name."},
+  repository:{label:"Database access (Repository)",short:"Repository",color:"#d97706",col:"data",explain:"Reads and writes one kind of data in the database. " + (QK ? "Panache provides the common queries (find, list, persist, delete) for you." : "Spring often writes the query for you from the function name.")},
   client:{label:"Connector to outside (Client)",short:"Client",color:"#0891b2",col:"data",explain:"Talks to something outside this application: another service's API, a payment company, Kafka, email…"},
   entity:{label:"Database table (Entity)",short:"Entity",color:"#6b7280",col:"model",explain:"Describes one database table: each field is a column."},
   model:{label:"Data object (DTO / model)",short:"Data object",color:"#94a3b8",col:"model",explain:"Carries data around: API requests/responses, messages, enums. Little or no logic."},
   config:{label:"Configuration",short:"Config",color:"#a16207",col:"support",explain:"Sets things up at start-up: security rules, beans, connections, properties."},
-  app:{label:"Application start",short:"App",color:"#334155",col:"support",explain:"The class that starts the Spring Boot application."},
+  app:{label:"Application start",short:"App",color:"#334155",col:"support",explain:"The class that starts the " + (QK ? "Quarkus" : "Spring Boot") + " application."},
   exception:{label:"Error type",short:"Exception",color:"#e11d48",col:"support",explain:"A named kind of error the code can raise."},
   util:{label:"Utility",short:"Util",color:"#9ca3af",col:"support",explain:"Small reusable helpers and constants."},
-  other:{label:"Other",short:"Other",color:"#9ca3af",col:"support",explain:"A class that doesn't fit the usual Spring roles."},
+  other:{label:"Other",short:"Other",color:"#9ca3af",col:"support",explain:"A class that doesn't fit the usual " + FW + " roles."},
   external:{label:"Outside system",short:"Outside",color:"#db2777",col:"data",explain:"Something outside this application."}
 };
 const LAY = l => LAYERS[l] || LAYERS.other;
 const COLS = [["entry","Entry points","How work arrives: APIs, jobs, messages"],["logic","Business logic","Where the decisions are made"],["data","Data & connectors","Database and calls to other systems"],["model","Data shapes","Tables and objects that carry data"],["support","Setup & helpers","Configuration, errors, utilities"]];
-const TRIG = {scheduled:"⏰ scheduled",kafka:"Kafka listener",jms:"JMS listener",rabbit:"RabbitMQ listener",event:"Event listener",startup:"Runs at start-up",aws:"AWS listener",stream:"Stream listener"};
-const EXTK = {kafka:"Sends a Kafka message",http:"Calls an outside HTTP API",sql:"Runs SQL directly",jms:"Sends a JMS message",rabbit:"Sends a RabbitMQ message",mongo:"Talks to MongoDB",redis:"Uses Redis cache",event:"Publishes an internal event",stream:"Sends a stream message",mail:"Sends an email",aws:"Calls AWS",search:"Queries the search engine"};
+const TRIG = {scheduled:"⏰ scheduled",kafka:"Kafka listener",jms:"JMS listener",rabbit:"RabbitMQ listener",event:"Event listener",startup:"Runs at start-up",aws:"AWS listener",stream:QK ? "Message channel listener" : "Stream listener"};
+const EXTK = {kafka:"Sends a Kafka message",http:"Calls an outside HTTP API",sql:"Runs SQL directly",jms:"Sends a JMS message",rabbit:"Sends a RabbitMQ message",mongo:"Talks to MongoDB",redis:"Uses Redis cache",event:"Publishes an internal event",stream:QK ? "Sends a message to a channel" : "Sends a stream message",mail:"Sends an email",aws:"Calls AWS",search:"Queries the search engine"};
 const ANN = {
   Transactional:"Runs inside a database transaction: either everything it saves succeeds, or all of it is undone.",
   Async:"Runs in the background; whoever calls it does not wait for it to finish.",
@@ -180,7 +182,12 @@ const ANN = {
   PreAuthorize:"Only users with the required role/permission may call it.",Secured:"Only users with the required role may call it.",RolesAllowed:"Only users with the listed roles may call it.",
   Retryable:"Automatically retried if it fails.",Valid:"Incoming data is validated (required fields, formats) before the code runs.",Validated:"Incoming data is validated before the code runs.",
   Scheduled:"Started automatically by a timer.",KafkaListener:"Started when a Kafka message arrives.",EventListener:"Started when an internal application event is published.",
-  Override:"Implements or replaces a function defined in an interface or parent class.",Bean:"Creates an object Spring will manage and inject elsewhere.",
+  Override:"Implements or replaces a function defined in an interface or parent class.",Bean:"Creates an object " + FW + " will manage and inject elsewhere.",
+  Inject:"Asks " + FW + " to hand in the object it needs (dependency injection).",ApplicationScoped:"One shared instance for the whole application, created by " + FW + ".",
+  Incoming:"Started when a message arrives on the named channel (e.g. a Kafka topic).",Outgoing:"Whatever it returns is sent as a message to the named channel.",
+  ConsumeEvent:"Started when a message is sent to this address on the internal event bus.",Blocking:"Runs on a worker thread because it does slow (blocking) work.",
+  RunOnVirtualThread:"Runs on a lightweight virtual thread.",NonBlocking:"Must not do slow (blocking) work; runs on the I/O thread.",
+  WithTransaction:"Runs inside a reactive database transaction.",ServerExceptionMapper:"Turns a specific kind of error into an HTTP response.",
   ExceptionHandler:"Handles a specific kind of error.",Deprecated:"Marked as old; should not be used in new code.",Query:"Uses a hand-written database query.",Modifying:"The query changes data (update/delete)."
 };
 
@@ -196,7 +203,9 @@ const clsHref = (cid, mid) => "#/c/" + enc(cid) + (mid ? "/" + enc(mid) : "");
 const mHref = mid => M[mid] ? clsHref(M[mid].cls, mid) : "#/";
 const mName = (mid, withCls) => { const m = M[mid]; if (!m) return mid; const n = m.name === "<init>" ? "constructor" : m.name; return (withCls ? C[m.cls].name + "." : "") + n + "()"; };
 
-const REPO_BUILTIN = {save:"Saves the record to the database (insert if new, update if it exists).",saveAll:"Saves several records at once.",saveAndFlush:"Saves the record and writes it to the database immediately.",
+const REPO_BUILTIN = {persist:"Saves the record to the database.",persistAndFlush:"Saves the record and writes it to the database immediately.",
+  findByIdOptional:"Loads one record by its ID (may be empty if not found).",find:"Runs a query for matching records.",list:"Loads the records matching a query.",listAll:"Loads all records.",
+  stream:"Streams the records matching a query.",streamAll:"Streams all records.",update:"Updates the records matching a query.",isPersistent:"Checks whether the record is already saved.",save:"Saves the record to the database (insert if new, update if it exists).",saveAll:"Saves several records at once.",saveAndFlush:"Saves the record and writes it to the database immediately.",
   findById:"Loads one record by its ID (may be empty if not found).",findAll:"Loads all records (optionally filtered, sorted or paged).",findAllById:"Loads the records with the given IDs.",
   deleteById:"Deletes the record with this ID.",delete:"Deletes the given record.",deleteAll:"Deletes records.",existsById:"Checks whether a record with this ID exists.",count:"Counts the records.",
   getById:"Gets a reference to the record with this ID.",getReferenceById:"Gets a reference to the record with this ID.",getOne:"Gets a reference to the record with this ID.",flush:"Writes pending changes to the database now."};
@@ -208,9 +217,9 @@ function autoDesc(id) {
   if (!m) { const c = C[id]; return c ? (c.doc || LAY(c.layer).short + " " + words(c.name.split(".").pop()) + ".") : ""; }
   if (m.doc) return m.doc;
   if (m.builtin || C[m.cls].layer === "repository") {
-    if (REPO_BUILTIN[m.name]) return REPO_BUILTIN[m.name] + " (built into Spring Data)";
+    if (REPO_BUILTIN[m.name]) return REPO_BUILTIN[m.name] + (QK ? " (built into Panache)" : " (built into Spring Data)");
     const q = m.name.match(/^(find|get|read|query|search|stream|count|exists|delete|remove)(All|First\d*|Top\d*)?(Distinct)?By(.+)$/);
-    if (q) {
+    if (q && (!QK || m.abstract)) {
       let [, verb, , , rest] = q; let order = "";
       const ob = rest.split("OrderBy"); rest = ob[0]; if (ob[1]) order = ", sorted by " + words(ob[1].replace(/(Asc|Desc)$/, "")) + (/Desc$/.test(ob[1]) ? " (newest/highest first)" : "");
       const crit = rest.split(/(And|Or)(?=[A-Z])/).map(p => p === "And" ? "and" : p === "Or" ? "or" : words(p).replace(/ (before|after|between|like|containing|in|not|is null|greater than|less than)$/, " $1")).join(" ");
@@ -239,10 +248,13 @@ function cronText(t) {
   if (!t) return "";
   const fr = t.detail.match(/^(fixedRate|fixedDelay)\s*=\s*(\d+)/);
   if (fr) { const ms = +fr[2]; const s = ms / 1000; const txt = s % 3600 === 0 ? s / 3600 + " hour(s)" : s % 60 === 0 ? s / 60 + " minute(s)" : s + " second(s)"; return "every " + txt + (fr[1] === "fixedDelay" ? " after the previous run finishes" : ""); }
+  const ev = t.detail.match(/^every\s*=\s*(\d+)\s*([smhd]?)$/i);
+  if (ev) { const u = {s:"second",m:"minute",h:"hour",d:"day","":"second"}[ev[2].toLowerCase()]; return "every " + ev[1] + " " + u + "(s)"; }
+  const ed = t.detail.match(/^every\s*=\s*P?T?(.+)$/i); if (ed) return "every " + ed[1].toLowerCase();
   const cm = t.detail.match(/cron\s*=\s*(.+)/);
   if (cm) {
     const f = cm[1].trim().split(/\s+/);
-    if (f.length === 6 && f[3] === "*" && f[4] === "*") {
+    if ((f.length === 6 || (f.length === 7 && f[6] === "*")) && (f[3] === "*" || f[3] === "?") && f[4] === "*") {
       const [s, mi, h, , , dw] = f; const dayTxt = dw === "*" || dw === "?" ? "every day" : "on " + dw;
       if (/^\d+$/.test(mi) && /^\d+$/.test(h)) return dayTxt + " at " + h.padStart(2, "0") + ":" + mi.padStart(2, "0");
       if (/^\d+$/.test(mi) && h === "*") return "every hour at minute " + mi;
@@ -475,7 +487,9 @@ function methodPanel(mid) {
   const code = m.snippet ? m.snippet.split("\n").map((l, i) => `<span class="ln">${m.line + i}</span>${esc(l)}`).join("\n") : "";
   return `<span class="badge" style="--c:${L.color}">Function</span> <small style="color:var(--muted)">in <a data-href="${esc(clsHref(c.id))}">${esc(c.name)}</a> · <a data-href="#/m/${enc(c.module)}">${esc(modName(c.module))}</a></small>
     <h2>${esc(mName(mid))}</h2>
-    <div class="tech">${esc((m.ret ? m.ret + " " : "") + m.name + "(" + m.params.map(p => p.type + " " + p.name).join(", ") + ")")}</div>
+    <div class="tech">${esc(c.lang === "kotlin"
+      ? (m.name === "<init>" ? "constructor" : "fun " + m.name) + "(" + m.params.map(p => p.name + ": " + p.type).join(", ") + ")" + (m.ret && m.ret !== "Unit" ? ": " + m.ret : "")
+      : (m.ret ? m.ret + " " : "") + m.name + "(" + m.params.map(p => p.type + " " + p.name).join(", ") + ")")}</div>
     <h4>What it does</h4>${descHtml(mid)}
     ${m.endpoint ? `<div class="when"><span class="verb ${m.endpoint.verb}">${m.endpoint.verb}</span> <b>${esc(m.endpoint.path)}</b><br><small>Screens, apps or other systems call this URL to run this function.</small></div>` : ""}
     ${m.trigger ? `<div class="when">${esc(TRIG[m.trigger.kind] || m.trigger.kind)}: <b>${esc(m.trigger.kind === "scheduled" ? cronText(m.trigger) : m.trigger.detail)}</b>${m.trigger.kind === "scheduled" ? `<br><small>${esc(m.trigger.detail)}</small>` : ""}</div>` : ""}
@@ -483,7 +497,7 @@ function methodPanel(mid) {
     ${impl.length ? `<div class="explain">This is only a declaration (interface). The real code is in ${impl.map(x => `<a data-href="${esc(mHref(x))}">${esc(mName(x, true))}</a>`).join(", ")}.</div>` : ""}
     ${anns.length ? `<h4>Special behaviour</h4><ul class="links">${anns.map(a => `<li><b>@${esc(a)}</b> — ${esc(ANN[a])}${m.annArgs && m.annArgs[a] ? ` <small>(${esc(trunc(m.annArgs[a], 80))})</small>` : ""}</li>`).join("")}</ul>` : ""}
     <div class="btns"><button class="primary" data-href="#/t/${enc(mid)}">▶ Trace the full flow from here</button></div>
-    <h4>Who calls it (${cl.length})</h4>${cl.length ? `<ul class="links">${cl.map(x => linkM(x)).join("")}</ul>` : `<div class="explain">${m.endpoint ? "Called from outside through its API URL." : m.trigger ? "Started automatically (see above)." : "No callers found in the scanned code. It may be called by Spring itself, by reflection, or it may be unused."}</div>`}
+    <h4>Who calls it (${cl.length})</h4>${cl.length ? `<ul class="links">${cl.map(x => linkM(x)).join("")}</ul>` : `<div class="explain">${m.endpoint ? "Called from outside through its API URL." : m.trigger ? "Started automatically (see above)." : "No callers found in the scanned code. It may be called by ${FW} itself, by reflection, or it may be unused."}</div>`}
     <h4>What it calls, in order (${m.calls.filter(x => !noise(x.to)).length + (m.ext || []).length})</h4>
     ${m.calls.length || (m.ext || []).length ? `<ul class="links">${m.calls.filter(x => !noise(x.to)).map(x => linkM(x.to, (x.remote ? "over the network → other service · " : "") + "line " + x.line)).join("")}${(m.ext || []).map(e => `<li>⇢ ${esc(extText(e))} <small>· line ${e.line}</small></li>`).join("")}</ul>` : `<div class="explain">Doesn't call other project code.</div>`}
     ${code ? `<details><summary>Show the code</summary><pre class="code">${code}</pre></details>` : ""}
@@ -693,13 +707,13 @@ document.addEventListener("keydown", e => { if (e.key === "/" && document.active
 /* ---------------- header + glossary ---------------- */
 document.title = (META.title || META.project) + " · Code Map";
 $("appName").textContent = META.title || META.project;
-$("stack").innerHTML = [META.springBoot && "Spring Boot " + META.springBoot, META.java && "Java " + META.java, META.buildTool, META.groups && META.groups.length ? META.groups.length + " build modules" : ""].filter(Boolean).map(s => `<span class="chip">${esc(s)}</span>`).join("") +
-  (META.namespace === "javax" ? `<span class="chip warn" title="Old-style imports. Spring Boot 3 uses jakarta.* instead">uses javax.* (Boot 2 style)</span>` : META.namespace === "jakarta" ? `<span class="chip">uses jakarta.*</span>` : "");
+$("stack").innerHTML = [QK ? "Quarkus" + (META.quarkus ? " " + META.quarkus : "") : META.springBoot && "Spring Boot " + META.springBoot, META.java && "Java " + META.java, META.languages && META.languages.kotlin ? "Kotlin" + (META.kotlin ? " " + META.kotlin : "") + (META.languages.java ? " + Java" : "") : "", META.buildTool, META.groups && META.groups.length ? META.groups.length + " build modules" : ""].filter(Boolean).map(s => `<span class="chip">${esc(s)}</span>`).join("") +
+  (META.namespace === "javax" ? `<span class="chip warn" title="Old-style imports. ${QK ? "Quarkus 3" : "Spring Boot 3"} uses jakarta.* instead">uses javax.* (${QK ? "Quarkus 2" : "Boot 2"} style)</span>` : META.namespace === "jakarta" ? `<span class="chip">uses jakarta.*</span>` : "");
 $("gloss").innerHTML = `<h3 style="margin-top:0">Plain-English glossary</h3><dl>${Object.entries(LAYERS).filter(([k]) => k !== "external").map(([, L]) => `<dt><span style="color:${L.color}">■</span> ${esc(L.label)}</dt><dd>${esc(L.explain)}</dd>`).join("")}
   <dt>Module</dt><dd>A group of classes that look after one area of the business.</dd>
   <dt>Function / method</dt><dd>One named piece of code that does one job. Functions call other functions; following those calls shows the flow.</dd>
   <dt>API endpoint</dt><dd>A URL other systems call. GET = read, POST = create/act, PUT/PATCH = change, DELETE = remove.</dd>
-  <dt>Injected / “uses”</dt><dd>Spring hands a class the other classes it needs (dependency injection), so you rarely see “new”.</dd>
+  <dt>Injected / “uses”</dt><dd>${FW} hands a class the other classes it needs (dependency injection), so you rarely see “new”.</dd>
   ${Object.entries(ANN).slice(0, 10).map(([k, v]) => `<dt>@${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
   <button class="primary" onclick="document.getElementById('gloss').close()">Got it</button>`;
 $("glossBtn").onclick = () => $("gloss").showModal();

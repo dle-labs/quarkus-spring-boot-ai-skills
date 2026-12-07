@@ -1,17 +1,23 @@
-# Spring Boot AI Skills
+# JVM Compass
 
-**Understand a big Spring Boot codebase in minutes, and learn Spring Boot while you work.**
+**Understand a big Spring Boot or Quarkus codebase (Java or Kotlin) in minutes, and learn the framework while you work.**
 
-Two [Agent Skills](https://agentskills.io) for AI coding assistants (Claude Code, GitHub Copilot agent mode, and other tools that support `SKILL.md` skills):
+One [Agent Skill](https://agentskills.io), **[`jvm-compass`](skills/jvm-compass)**, for AI coding assistants (Claude Code, GitHub Copilot agent mode, and other tools that support `SKILL.md` skills). It has two modes:
 
-| Skill | What it does |
+| Mode | What it does |
 |---|---|
-| 🗺️ **[spring-boot-code-map](skills/spring-boot-code-map)** | Scans your Java/Spring Boot project and builds **one offline, clickable HTML map**: modules → classes → every function → who calls it → what it calls → full flow, with a plain-English description on every box. Run it again and it updates only what changed and shows you what's new. |
-| 🎓 **[spring-boot-mentor](skills/spring-boot-mentor)** | A patient "senior teammate" that teaches Spring Boot **using your own project's code**: explains annotations and errors, gives short lessons and practice tasks, quizzes you, and keeps a learning log. |
+| 🗺️ **map** (`/jvm-compass map`) | Scans your Spring Boot **or Quarkus** project (Java, Kotlin or both) and builds **one offline, clickable HTML map**: modules → classes → every function → who calls it → what it calls → full flow, with a plain-English description on every box. Run it again and it updates only what changed and shows you what's new. |
+| 🎓 **mentor** (`/jvm-compass mentor`) | A patient "senior teammate" that teaches Spring Boot, Quarkus and Kotlin **using your own project's code**: explains annotations and errors, gives short lessons and practice tasks, quizzes you, and keeps a learning log. |
 
-Built for developers who join an old enterprise project, don't know Spring Boot (yet), and still have to pick up user stories next week.
+Built for developers who join an old enterprise project, don't know Spring Boot or Quarkus (yet), and still have to pick up user stories next week.
+
+Forked from [Prakashchandra-007/spring-boot-ai-skills](https://github.com/Prakashchandra-007/spring-boot-ai-skills), which had the map and the mentor as two separate Spring Boot skills.
 
 ![System map](docs/screenshots/01-system-map.png)
+
+> 🟣 **Quarkus too:** the code map understands JAX-RS resources, CDI beans, Panache, MicroProfile REST clients, SmallRye messaging and the Quarkus scheduler. The framework is detected automatically. Try it on [`examples/demo-quarkus-shop`](examples/demo-quarkus-shop).
+
+> 🟪 **Kotlin too:** `.kt` files are parsed next to `.java` files, and mixed projects work. Try it on [`examples/demo-kotlin-shop`](examples/demo-kotlin-shop).
 
 > 👉 **Try it without installing anything:** download [`examples/demo-shop-code-map.html`](examples/demo-shop-code-map.html) and open it in your browser. It's the map generated for the small demo project in [`examples/demo-shop`](examples/demo-shop).
 
@@ -76,35 +82,37 @@ Search class names, function names, API paths and descriptions (press `/`).
 
 ## Install
 
-Requirements: **Python 3.8+** (standard library only, no `pip install`), and an AI coding assistant that supports Agent Skills.
+Requirements: **Python 3.8+** for map mode (standard library only, no `pip install`; mentor mode needs no Python), and an AI coding assistant that supports Agent Skills.
+
+**Upgrading from the old skills?** Delete `spring-boot-code-map` and `spring-boot-mentor` from your skills folder, so the assistant doesn't see two versions. Existing `.project-map/` folders keep working; the first scan re-parses all files once.
 
 ### Claude Code
 ```bash
-git clone https://github.com/Prakashchandra-007/spring-boot-ai-skills.git
+git clone https://github.com/dle-labs/quarkus-spring-boot-boot-ai-skills.git
 
 # for all your projects
 mkdir -p ~/.claude/skills
-cp -r spring-boot-ai-skills/skills/* ~/.claude/skills/
+cp -r quarkus-spring-boot-boot-ai-skills/skills/* ~/.claude/skills/
 
 # ...or only for one project (run inside that project)
 mkdir -p .claude/skills
-cp -r /path/to/spring-boot-ai-skills/skills/* .claude/skills/
+cp -r /path/to/quarkus-spring-boot-boot-ai-skills/skills/* .claude/skills/
 ```
 
 ### GitHub Copilot (VS Code agent mode, Visual Studio, Copilot CLI)
 ```bash
 # for all your projects
 mkdir -p ~/.copilot/skills
-cp -r spring-boot-ai-skills/skills/* ~/.copilot/skills/
+cp -r quarkus-spring-boot-boot-ai-skills/skills/* ~/.copilot/skills/
 
 # ...or only for one project
 mkdir -p .github/skills
-cp -r /path/to/spring-boot-ai-skills/skills/* .github/skills/
+cp -r /path/to/quarkus-spring-boot-boot-ai-skills/skills/* .github/skills/
 ```
 Then open Copilot Chat in **Agent** mode. (Copilot also picks up skills in `.claude/skills`.) Allow it to run the Python commands when it asks.
 
 ### Claude app / other tools
-Zip a skill folder (e.g. `skills/spring-boot-code-map`) and upload it wherever your tool accepts skills, or copy it into the skills folder your agent reads. Any agent that supports the [Agent Skills standard](https://agentskills.io) can use these folders as-is.
+Zip the skill folder `skills/jvm-compass` and upload it wherever your tool accepts skills, or copy it into the skills folder your agent reads. Any agent that supports the [Agent Skills standard](https://agentskills.io) can use the folder as-is.
 
 > **Windows:** use `python` or `py` instead of `python3`, and `%USERPROFILE%\.claude\skills` (or `.copilot\skills`) instead of `~/...`.
 
@@ -112,38 +120,46 @@ Zip a skill folder (e.g. `skills/spring-boot-code-map`) and upload it wherever y
 
 ## How to use
 
-Open your assistant **inside your Spring Boot project** and just ask in plain words.
+Open your assistant **inside your Spring Boot or Quarkus project** and start the skill yourself:
 
-### Code map
-| You say | What happens |
+```
+/jvm-compass map <what you want>
+/jvm-compass mentor <what you want>
+/jvm-compass <what you want>        # no mode word: the skill picks the mode from your request
+```
+
+**It never starts on its own.** The skill is marked `disable-model-invocation: true`, so in Claude Code the assistant can't load it by itself, even if your question is about Spring, Quarkus or a code map. It only runs when you type `/jvm-compass`, and only for that request. Tools without slash commands may ignore that setting; there, name the skill ("use jvm-compass in map mode to …"). As a second safeguard, the skill's instructions tell the assistant to stop if it loaded the skill without being asked.
+
+### Code map (map mode)
+| You type | What happens |
 |---|---|
-| "Create the code map for this project" | Scans the code, writes descriptions, adds guided flows, builds `.project-map/project-map.html` |
-| "Update the code map" | Re-scans only changed files, describes only new/changed functions, rebuilds the page, tells you what changed |
-| "Continue the code map descriptions" | For big projects: describes the next batch of functions |
-| "Add a flow for refunds to the code map" | Adds a guided walkthrough |
-| "Which code does this user story touch? …" | Uses the map to show the flow, the functions you'll likely change, similar code to copy, and risks |
+| `/jvm-compass map create the code map` | Scans the code, writes descriptions, adds guided flows, builds `.project-map/project-map.html` |
+| `/jvm-compass map update` | Re-scans only changed files, describes only new/changed functions, rebuilds the page, tells you what changed |
+| `/jvm-compass map continue the descriptions` | For big projects: describes the next batch of functions |
+| `/jvm-compass map add a flow for refunds` | Adds a guided walkthrough |
+| `/jvm-compass story <paste the user story>` | Uses the map to show the flow, the functions you'll likely change, similar code to copy, and risks |
 
 Then open **`.project-map/project-map.html`** in any browser (double-click it, no server needed).
 
 **Tip:** add `.project-map/` to your `.gitignore`. Teams that want to share the descriptions can commit `.project-map/descriptions.json` and `.project-map/flows.json`.
 
-### Mentor
-| You say | What happens |
+### Mentor (mentor mode)
+| You type | What happens |
 |---|---|
-| "What is `@Transactional` and why is it used here?" | Explanation in simple words, with where *your* project uses it, what Spring does behind the scenes, and common mistakes |
-| "Teach me something" / "What should I learn next?" | A short lesson from the roadmap + a small practice task in your codebase |
-| "Let me try, give me an exercise" | A real task with hints (not the answer), then a friendly review of your code |
-| *paste a stack trace* | The line that matters, what it means, the likely cause in your code, the fix |
-| "Quiz me" | 5 questions built from your own project |
+| `/jvm-compass mentor what is @Transactional and why is it used here?` | Explanation in simple words, with where *your* project uses it, what the framework does behind the scenes, and common mistakes |
+| `/jvm-compass mentor teach me something` | A short lesson from the roadmap + a small practice task in your codebase |
+| `/jvm-compass practice` | A real task with hints (not the answer), then a friendly review of your code |
+| `/jvm-compass error <paste the stack trace>` | The line that matters, what it means, the likely cause in your code, the fix |
+| `/jvm-compass quiz` | 5 questions built from your own project |
 
-While you work on a story, the mentor adds 2-3 short "Learning notes" about the Spring concepts you're touching. Your progress goes in `~/spring-boot-learning/learning-log.md` (outside the company repo).
+When you start the skill for a story (e.g. `/jvm-compass help me with this story, I'm new to Quarkus: …`), it also adds 2-3 short "Learning notes" about the framework or Kotlin concepts you're touching. It teaches whatever your project uses (Spring Boot or Quarkus, Java or Kotlin). Your progress goes in `~/jvm-compass/learning-log.md` (outside the company repo; an existing `~/spring-boot-learning/learning-log.md` keeps being used).
 
 ### A good daily workflow
 1. Pick a user story.
 2. Search the map for the feature, then **trace** the related API or job.
 3. Check **who calls** anything you plan to change.
-4. Implement with your assistant, using small steps. Ask the mentor about anything you don't understand.
-5. Run **"update the code map"** so it reflects your changes.
+4. Implement with your assistant, using small steps. Use `/jvm-compass mentor …` for anything you don't understand.
+5. Run **`/jvm-compass map update`** so the map reflects your changes.
 
 ---
 
@@ -152,7 +168,7 @@ While you work on a story, the mentor adds 2-3 short "Learning notes" about the 
 - The scripts (`scan.py`, `describe.py`, `build.py`) use only the Python standard library, **make no network calls**, and write only to `<your project>/.project-map/`.
 - The generated HTML page is fully self-contained: **no CDN, no tracking, works offline**.
 - **Descriptions are written by your AI assistant**, which reads your code to do so, the same way it reads code when you ask it anything else. Check that your company allows that assistant on your codebase. If it doesn't, you can still [run the scripts without AI](#run-the-scripts-without-ai).
-- The skills **never modify your source code**.
+- The skill **never modifies your source code**.
 
 ---
 
@@ -161,7 +177,7 @@ While you work on a story, the mentor adds 2-3 short "Learning notes" about the 
 The map works without any AI. Functions then show automatic summaries built from names, Javadoc and Spring Data query names.
 
 ```bash
-S=/path/to/spring-boot-ai-skills/skills/spring-boot-code-map/scripts
+S=/path/to/quarkus-spring-boot-boot-ai-skills/skills/jvm-compass/scripts
 python3 $S/scan.py  /path/to/your-project            # add --exclude generated,legacy to skip folders
 python3 $S/build.py /path/to/your-project --title "My App"
 # open /path/to/your-project/.project-map/project-map.html
@@ -174,10 +190,13 @@ python3 $S/describe.py endpoints <project>            # all APIs, jobs and liste
 python3 $S/describe.py trace     <project> "OrderController#placeOrder" --depth 5
 ```
 
-**Try it on the demo:**
+**Try it on the demos:**
 ```bash
 python3 $S/scan.py examples/demo-shop && python3 $S/build.py examples/demo-shop --title "Demo Shop"
+python3 $S/scan.py examples/demo-quarkus-shop && python3 $S/build.py examples/demo-quarkus-shop --title "Demo Quarkus Shop"
+python3 $S/scan.py examples/demo-kotlin-shop && python3 $S/build.py examples/demo-kotlin-shop --title "Demo Kotlin Shop"
 ```
+The framework is detected from the build file and imports. Pass `--framework spring|quarkus` to `scan.py` to override it (this changes only the page's wording; both frameworks' annotations are always understood).
 
 ---
 
@@ -194,10 +213,25 @@ python3 $S/scan.py examples/demo-shop && python3 $S/build.py examples/demo-shop 
 - Multi-module Maven/Gradle builds and several microservices in one repo
 - Apps organised by feature *or* by layer (`controller/`, `service/`…)
 
-**Tested on:** the included demo; [macrozheng/mall](https://github.com/macrozheng/mall) (750 classes, 14k functions, 7 build modules: scan ≈2 s, page opens in <1 s); [sqshq/piggymetrics](https://github.com/sqshq/piggymetrics) (9 microservices, cross-service Feign tracing); [spring-petclinic](https://github.com/spring-projects/spring-petclinic).
+**Kotlin:**
+- `.kt` files next to `.java` files; calls are linked across both languages
+- Constructor injection, properties, data classes, `object` / `companion object`, expression bodies, top-level functions
+- The same Spring and Quarkus annotations as in Java, plus `@field:` use-site targets and Panache Kotlin (`PanacheCompanion`)
+
+**Quarkus:**
+- JAX-RS resources (`@Path` + `@GET`/`@POST`/…) and reactive routes (`@Route`, `@RouteBase`)
+- CDI beans (`@ApplicationScoped`, `@Singleton`, `@RequestScoped`) wired with `@Inject`
+- Panache repositories and active-record entities (`Order.findById(…)`, `order.persist()` shown as built-in queries)
+- MicroProfile REST clients (`@RegisterRestClient`), linked to the matching API in another service of the same repo
+- `@Scheduled(every = "5m")` / Quartz cron, `@Incoming` channels, `Emitter` + `@Channel`, Vert.x `@ConsumeEvent`, `@Observes StartupEvent`
+- `ExceptionMapper` / `@ServerExceptionMapper`, `ContainerRequestFilter` / `@ServerRequestFilter`, `@ConfigMapping`
+- `Mailer`, Vert.x `EventBus`, reactive SQL pools, Redis and Mongo clients
+
+**Tested on:** the included Spring (Java), Quarkus (Java) and Spring (Kotlin) demos; [macrozheng/mall](https://github.com/macrozheng/mall) (750 classes, 14k functions, 7 build modules: scan ≈2 s, page opens in <1 s); [sqshq/piggymetrics](https://github.com/sqshq/piggymetrics) (9 microservices, cross-service Feign tracing); [spring-petclinic](https://github.com/spring-projects/spring-petclinic).
 
 **Limits:**
-- Java only (not Kotlin/Groovy).
+- Java and Kotlin only (not Groovy or Scala).
+- In Kotlin, types the code leaves to inference (`val x = repo.load(id)`) are unknown to the parser, so calls on such variables, extension functions and scope functions (`let`, `apply`) are linked less often than in Java.
 - It's a fast text-based parser, not a compiler. Calls made via reflection, AOP aspects, events matched by type, lambdas stored in variables, or interfaces with several implementations may not be linked.
 - The code shown in the page is capped at 80 lines per function (`--snippet-lines` to change, `--no-snippets` to leave code out).
 
@@ -208,6 +242,12 @@ python3 $S/scan.py examples/demo-shop && python3 $S/build.py examples/demo-shop 
 **Does it work with old Spring Boot 1.x/2.x projects?**
 Yes. It reads source code, not the runtime, and it flags `javax.*` vs `jakarta.*` so you know which era you're in.
 
+**Does it work with Kotlin?**
+Yes. Kotlin and mixed Java/Kotlin projects are scanned the same way. See the limits above for what a text-based parser can't infer.
+
+**Does it work with Quarkus?**
+Yes. The code map detects Quarkus from your `pom.xml` / Gradle files and uses Quarkus wording in the page, and the mentor teaches the Quarkus way (CDI, JAX-RS, Panache, Dev Services…).
+
 **How long does the first run take on a big project?**
 Scanning takes seconds. Writing descriptions takes longer because the AI reads the code. It does entry points and services first, so the page is useful early, and asks you before describing thousands of functions. Updates afterwards only touch what changed.
 
@@ -215,18 +255,20 @@ Scanning takes seconds. Writing descriptions takes longer because the AI reads t
 Yes. Commit `descriptions.json` and `flows.json`, and anyone can run `scan.py` + `build.py` to get the same page.
 
 **Does it change my code?**
-No. Both skills are read-only for your project. Your assistant only changes code when you ask it to.
+No. Both modes are read-only for your project. Your assistant only changes code when you ask it to.
 
 ---
 
 ## Repository layout
 ```
 skills/
-  spring-boot-code-map/   SKILL.md, scripts/ (scan, describe, build), assets/viewer.html
-  spring-boot-mentor/     SKILL.md
+  jvm-compass/            SKILL.md (picks the mode), references/ (code-map.md, mentor.md),
+                          scripts/ (scan, scan_kotlin, describe, build), assets/viewer.html
 examples/
   demo-shop/              small fictional Spring Boot shop to try it on
   demo-shop-code-map.html the generated map (open in a browser)
+  demo-quarkus-shop/      small fictional Quarkus shop (Panache, REST client, messaging, scheduler)
+  demo-kotlin-shop/       small fictional Spring Boot shop written in Kotlin
 docs/screenshots/
 ```
 

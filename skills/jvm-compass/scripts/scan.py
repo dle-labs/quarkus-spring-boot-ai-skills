@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Spring Boot code map - scanner.
+JVM Compass code map - scanner.
 
-Reads the Java source of a Spring Boot project and writes <project>/.project-map/data.json:
+Reads the Java and Kotlin source of a Spring Boot or Quarkus project and writes <project>/.project-map/data.json:
 classes, functions, who-calls-what, API endpoints, scheduled jobs, message listeners and
 calls to outside systems.
 
@@ -12,7 +12,7 @@ calls to outside systems.
 
 Usage:
   python3 scan.py <project_root> [--group-by auto|package|name] [--base-package com.acme]
-                  [--snippet-lines 80] [--no-snippets] [--include-tests]
+                  [--snippet-lines 80] [--no-snippets] [--include-tests] [--framework auto|spring|quarkus]
 """
 import argparse
 import bisect
@@ -23,7 +23,7 @@ import re
 import sys
 from datetime import datetime
 
-PARSER_VERSION = 5
+PARSER_VERSION = 8
 OUT_DIR = ".project-map"
 SKIP_DIRS = {".git", "target", "build", "out", "node_modules", ".idea", ".gradle", ".project-map",
              "bin", ".mvn", ".vscode", "generated", "generated-sources", "dist"}
@@ -48,12 +48,26 @@ NOTABLE = {"KafkaTemplate": "kafka", "RestTemplate": "http", "WebClient": "http"
            "RedisTemplate": "redis", "StringRedisTemplate": "redis", "ApplicationEventPublisher": "event",
            "EntityManager": "sql", "StreamBridge": "stream", "JavaMailSender": "mail", "S3Client": "aws",
            "AmazonS3": "aws", "SqsTemplate": "aws", "SnsTemplate": "aws", "ElasticsearchOperations": "search",
-           "HttpClient": "http", "OkHttpClient": "http", "CloseableHttpClient": "http"}
+           "HttpClient": "http", "OkHttpClient": "http", "CloseableHttpClient": "http",
+           # Quarkus / MicroProfile / Vert.x
+           "Emitter": "stream", "MutinyEmitter": "stream", "KafkaClientService": "kafka", "EventBus": "event",
+           "Event": "event", "Mailer": "mail", "ReactiveMailer": "mail", "PgPool": "sql", "MySQLPool": "sql",
+           "Pool": "sql", "AgroalDataSource": "sql", "RedisDataSource": "redis", "ReactiveRedisDataSource": "redis",
+           "MongoClient": "mongo", "ReactiveMongoClient": "mongo", "SqsClient": "aws", "SnsClient": "aws"}
 MAPPINGS = {"GetMapping": "GET", "PostMapping": "POST", "PutMapping": "PUT", "DeleteMapping": "DELETE",
             "PatchMapping": "PATCH", "RequestMapping": None}
+JAXRS_VERBS = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}  # JAX-RS / Quarkus REST
 TRIGGERS = {"Scheduled": "scheduled", "KafkaListener": "kafka", "JmsListener": "jms", "RabbitListener": "rabbit",
             "EventListener": "event", "TransactionalEventListener": "event", "SqsListener": "aws",
-            "StreamListener": "stream", "PostConstruct": "startup", "Async": None}
+            "StreamListener": "stream", "PostConstruct": "startup", "Async": None,
+            # Quarkus: SmallRye Reactive Messaging, Vert.x event bus, start-up hooks
+            "Incoming": "stream", "ConsumeEvent": "event", "Startup": "startup"}
+PANACHE_REPO_RE = re.compile(r"\b(Panache\w*Repository\w*|ReactivePanache\w*Repository\w*)\b")
+PANACHE_ENTITY_RE = re.compile(r"\b(Panache\w*Entity\w*|Panache\w*Companion\w*)\b")
+PANACHE_BUILTINS = {"persist", "persistAndFlush", "delete", "deleteAll", "deleteById", "find", "findAll", "findById",
+                    "findByIdOptional", "list", "listAll", "stream", "streamAll", "count", "update", "flush",
+                    "isPersistent", "getEntityManager", "getSession"}
+CDI_SCOPES = {"ApplicationScoped", "Singleton", "RequestScoped", "SessionScoped", "Dependent"}
 
 # ----------------------------------------------------------------- low-level text helpers
 
@@ -221,7 +235,7 @@ def clean_doc(text):
 
 
 def literals(args):
-    return re.findall(r'"([^"]*)"', args or "")
+    return [x.replace("\\$", "$") for x in re.findall(r'"([^"]*)"', args or "")]  # Kotlin "\${x}" -> "${x}"
 
 
 def named_arg(args, name):
@@ -257,13 +271,17 @@ REF_RE = re.compile(r"(?<![\w.$])(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*::\s*([A-
 def parse_params(ptext):
     out = []
     for p in split_top(ptext, angle=True):
+        pan = [a.group(1).split(".")[-1] for a in ANN_RE.finditer(p) if a.group(1) != "interface"]
         p = " ".join(remove_annotations(p).replace("final ", " ").split())
         if not p:
             continue
         p = p.replace("...", "[] ")
         m = re.match(r"^(.+?)\s+([A-Za-z_$][\w$]*)$", p)
         if m:
-            out.append({"type": " ".join(m.group(1).split()), "name": m.group(2)})
+            d = {"type": " ".join(m.group(1).split()), "name": m.group(2)}
+            if pan:
+                d["anns"] = pan
+            out.append(d)
     return out
 
 
@@ -396,8 +414,11 @@ def handle_member(cls, start, end, block, src, kept, blank, docs, line_of, opts)
         f = FIELD_MODS.sub(" ", sig.split("=")[0]).strip()
         m = re.match(r"^(.+?)\s+([A-Za-z_$][\w$]*)$", " ".join(f.split()))
         if m and "," not in m.group(2):
-            cls["fields"].append({"type": " ".join(m.group(1).split()), "name": m.group(2),
-                                  "anns": [a[0] for a in anns]})
+            fd = {"type": " ".join(m.group(1).split()), "name": m.group(2), "anns": [a[0] for a in anns]}
+            for a in anns:
+                if a[0] in ("Channel", "RestClient") and literals(a[1]):
+                    fd["target"] = literals(a[1])[0]
+            cls["fields"].append(fd)
         return
     m = METH_RE.match(sig)
     if not m:
@@ -410,6 +431,16 @@ def handle_member(cls, start, end, block, src, kept, blank, docs, line_of, opts)
     if ret is not None and ret.strip() in ("new", "return", "else"):
         return
     params = parse_params(m.group("params"))
+    if "@" in hb:  # parameter annotations (@Observes, @PathParam ...) were removed from sig; read them from hb
+        for pm in re.finditer(r"(?<![\w$])" + re.escape(name) + r"\s*\(", hb):
+            if hb[:pm.start()].count("(") == hb[:pm.start()].count(")"):
+                pidx = pm.end() - 1
+                full = parse_params(hb[pidx + 1:match_close(hb, pidx)])
+                if len(full) == len(params):
+                    for p0, p1 in zip(params, full):
+                        if p1.get("anns"):
+                            p0["anns"] = p1["anns"]
+                break
     mods = m.group("mods").split()
     doc = ""
     for d0, d1, dt in docs:
@@ -481,6 +512,7 @@ def handle_member(cls, start, end, block, src, kept, blank, docs, line_of, opts)
 # ----------------------------------------------------------------- project discovery
 
 def find_java_files(root, include_tests):
+    """All .java and .kt source files (Kotlin build scripts .kts are not source code)."""
     out = []
     for dp, dns, fns in os.walk(root):
         dns[:] = [d for d in dns if d not in SKIP_DIRS and not d.startswith(".")]
@@ -488,7 +520,7 @@ def find_java_files(root, include_tests):
         if not include_tests and ("/src/test/" in "/" + rel_dp + "/" or rel_dp.startswith("src/test")):
             continue
         for fn in fns:
-            if fn.endswith(".java") and fn != "package-info.java" and fn != "module-info.java":
+            if (fn.endswith(".java") and fn != "package-info.java" and fn != "module-info.java") or fn.endswith(".kt"):
                 out.append(os.path.join(dp, fn))
     return sorted(out)
 
@@ -505,10 +537,10 @@ def group_of(rel):
 
 
 def read_versions(root, groups):
-    info = {"springBoot": None, "java": None, "buildTool": None}
+    info = {"springBoot": None, "quarkus": None, "java": None, "kotlin": None, "buildTool": None}
     cands = []
     for g in ["."] + [g for g in groups if g != "."]:
-        for f in ("pom.xml", "build.gradle", "build.gradle.kts"):
+        for f in ("pom.xml", "build.gradle", "build.gradle.kts", "gradle.properties"):
             p = os.path.join(root, g, f)
             if os.path.isfile(p):
                 cands.append(p)
@@ -524,15 +556,40 @@ def read_versions(root, groups):
                 re.search(r"<spring-boot\.version>([^<]+)</spring-boot\.version>", txt)
             if m and not info["springBoot"]:
                 info["springBoot"] = m.group(1).strip()
+            m = re.search(r"<quarkus\.platform\.version>([^<]+)<", txt) or \
+                re.search(r"<quarkus\.version>([^<]+)<", txt) or \
+                re.search(r"<artifactId>quarkus-(?:universe-)?bom</artifactId>\s*<version>([^<]+)</version>", txt) or \
+                re.search(r"<artifactId>quarkus-maven-plugin</artifactId>\s*<version>([^<$]+)</version>", txt)
+            if m and not info["quarkus"]:
+                info["quarkus"] = m.group(1).strip()
+            elif not info["quarkus"] and "<groupId>io.quarkus" in txt:
+                info["quarkus"] = "?"
+            m = re.search(r"<kotlin\.version>([^<]+)<", txt)
+            if m and not info["kotlin"]:
+                info["kotlin"] = m.group(1).strip()
             m = re.search(r"<java\.version>([^<]+)</java\.version>", txt) or \
                 re.search(r"<maven\.compiler\.(?:source|release)>([^<]+)<", txt)
             if m and not info["java"]:
                 info["java"] = m.group(1).strip()
+        elif p.endswith("gradle.properties"):
+            m = re.search(r"^\s*quarkus(?:Platform|Plugin)?Version\s*=\s*(\S+)", txt, re.M)
+            if m and info["quarkus"] in (None, "?"):
+                info["quarkus"] = m.group(1)
         else:
             info["buildTool"] = info["buildTool"] or "Gradle"
+            if not info["quarkus"] and re.search(r"io\.quarkus", txt):
+                m = re.search(r"io\.quarkus['\"]?\)?\s*version\s*['\"]([^'\"$]+)", txt)
+                info["quarkus"] = m.group(1) if m else "?"
             m = re.search(r"org\.springframework\.boot['\"]?\)?\s*version\s*['\"]([^'\"]+)", txt)
             if m and not info["springBoot"]:
                 info["springBoot"] = m.group(1)
+            m = re.search(r"kotlin\(\s*[\"']jvm[\"']\s*\)\s*version\s*[\"']([^\"']+)", txt) or \
+                re.search(r"org\.jetbrains\.kotlin\.jvm[\"']?\)?\s*version\s*[\"']([^\"']+)", txt)
+            if m and not info["kotlin"]:
+                info["kotlin"] = m.group(1)
+            m = re.search(r"jvmToolchain\(\s*(\d+)", txt)
+            if m and not info["java"]:
+                info["java"] = m.group(1)
             m = re.search(r"(?:sourceCompatibility|languageVersion\.set\(JavaLanguageVersion\.of)\s*[=(]?\s*['\"]?(?:JavaVersion\.VERSION_)?([\d_.]+)", txt)
             if m and not info["java"]:
                 info["java"] = m.group(1).replace("_", ".")
@@ -581,25 +638,35 @@ def classify(c, all_meth_anns):
     a = ann_names(c)
     n = c["simple"]
     sup = " ".join([c.get("extends") or ""] + c.get("implements", []))
-    if "SpringBootApplication" in a:
+    if c["kind"] == "file" and any(m["name"] == "main" for m in c["methods"]) and \
+            any(i.startswith(("org.springframework.boot", "io.quarkus")) for i in c.get("imports", [])):
         return "app"
-    if a & {"RestControllerAdvice", "ControllerAdvice"}:
+    if "SpringBootApplication" in a or "QuarkusMain" in a or re.search(r"\bQuarkusApplication\b", sup):
+        return "app"
+    if a & {"RestControllerAdvice", "ControllerAdvice"} or re.search(r"\bExceptionMapper\b", sup) or \
+            "ServerExceptionMapper" in all_meth_anns:
         return "errorhandler"
-    if a & {"RestController", "Controller"}:
-        return "controller"
-    if "FeignClient" in a or "HttpExchange" in a:
+    if "FeignClient" in a or "HttpExchange" in a or "RegisterRestClient" in a:
         return "client"
+    if a & {"RestController", "Controller"} or ("Path" in a and c["kind"] != "interface") or \
+            "RouteBase" in a or "Route" in all_meth_anns:
+        return "controller"
+    if re.search(r"\b(ContainerRequestFilter|ContainerResponseFilter)\b", sup) or \
+            all_meth_anns & {"ServerRequestFilter", "ServerResponseFilter", "RouteFilter"}:
+        return "security"
     mapstruct = any(i.startswith("org.mapstruct") for i in c.get("imports", []))
     if "Repository" in a or re.search(r"\b\w*(Repository|JpaSpecificationExecutor|BaseMapper|IService)\b", sup) or \
+            PANACHE_REPO_RE.search(sup) or \
             (c["kind"] == "interface" and re.search(r"(Repository|Repo|Dao|DAO)$", n)) or \
             (c["kind"] == "interface" and not mapstruct and ("Mapper" in a or re.search(r"Mapper$", n))) or \
             (c["kind"] == "class" and re.search(r"(Dao|DAO|DaoImpl|RepositoryImpl)$", n)):
         return "repository"
-    if a & {"Entity", "Table", "Document", "MappedSuperclass", "Embeddable"}:
+    if a & {"Entity", "Table", "Document", "MappedSuperclass", "Embeddable", "MongoEntity"} or PANACHE_ENTITY_RE.search(sup):
         return "entity"
-    if a & {"Configuration", "EnableWebSecurity", "ConfigurationProperties"}:
+    if a & {"Configuration", "EnableWebSecurity", "ConfigurationProperties", "ConfigMapping", "ConfigProperties"}:
         return "config"
-    if all_meth_anns & {"KafkaListener", "JmsListener", "RabbitListener", "SqsListener", "StreamListener"} or \
+    if all_meth_anns & {"KafkaListener", "JmsListener", "RabbitListener", "SqsListener", "StreamListener",
+                        "Incoming"} or \
             re.search(r"(Listener|Consumer)$", n):
         return "listener"
     if "Scheduled" in all_meth_anns and "Service" not in a:
@@ -608,7 +675,8 @@ def classify(c, all_meth_anns):
         return "scheduler"
     if re.search(r"(Filter|Interceptor)$", n) or re.search(r"\b(OncePerRequestFilter|Filter|HandlerInterceptor)\b", sup):
         return "security"
-    if "Service" in a or re.search(r"(Service|ServiceImpl|Facade|Manager)$", n):
+    if "Service" in a or re.search(r"(Service|ServiceImpl|Facade|Manager)$", n) or \
+            ("Transactional" in a and a & CDI_SCOPES):
         return "service"
     if re.search(r"(Client|Gateway|Adapter|Connector|Proxy)$", n):
         return "client"
@@ -618,9 +686,9 @@ def classify(c, all_meth_anns):
         return "mapper"
     if re.search(r"(Exception|Error)$", n) or re.search(r"(Exception|Throwable)\b", sup):
         return "exception"
-    if a & {"Component", "Named"}:
+    if a & ({"Component", "Named"} | CDI_SCOPES):
         return "component"
-    if c["kind"] in ("enum", "record") or re.search(r"(Dto|DTO|Request|Response|Event|Command|Payload|Model|Vo|VO|Form)$", n) \
+    if c["kind"] in ("enum", "record", "data class") or re.search(r"(Dto|DTO|Request|Response|Event|Command|Payload|Model|Vo|VO|Form)$", n) \
             or a & {"Data", "Value", "Builder", "Getter", "Setter", "AllArgsConstructor", "NoArgsConstructor"}:
         return "model"
     last_pkg = c["pkg"].split(".")[-1].lower() if c["pkg"] else ""
@@ -647,6 +715,8 @@ def main():
     ap.add_argument("--snippet-lines", type=int, default=80)
     ap.add_argument("--no-snippets", action="store_true")
     ap.add_argument("--include-tests", action="store_true")
+    ap.add_argument("--framework", default="auto", choices=["auto", "spring", "quarkus"],
+                    help="wording/labels for the page; both frameworks' annotations are always understood")
     ap.add_argument("--exclude", default="", help="comma-separated path parts to skip, e.g. generated,legacy-batch")
     args = ap.parse_args()
 
@@ -675,7 +745,7 @@ def main():
         files = [f for f in files if not any(x in os.path.relpath(f, root).replace(os.sep, "/") for x in excl)]
     opt_key = json.dumps(dict(opts, exclude=excl), sort_keys=True)
     if not files:
-        sys.exit("No .java files found under " + root)
+        sys.exit("No .java or .kt files found under " + root)
     parsed, reparsed, new_cache = {}, 0, {}
     for fp in files:
         rel = os.path.relpath(fp, root).replace(os.sep, "/")
@@ -689,7 +759,12 @@ def main():
             res = ent["r"]
         else:
             try:
-                res = parse_file(raw.decode("utf-8", "replace").replace("\r\n", "\n"), rel, opts)
+                text = raw.decode("utf-8", "replace").replace("\r\n", "\n")
+                if rel.endswith(".kt"):
+                    import scan_kotlin  # only loaded for Kotlin projects
+                    res = scan_kotlin.parse_kotlin_file(text, rel, opts)
+                else:
+                    res = parse_file(text, rel, opts)
             except Exception as e:  # never let one odd file stop the scan
                 print("  ! could not parse %s: %s" % (rel, e), file=sys.stderr)
                 res = {"pkg": "", "imports": [], "classes": []}
@@ -754,6 +829,23 @@ def main():
         for m in c["methods"]:
             mann |= {a[0] for a in m["anns"]}
         c["layer"] = classify(c, mann)
+    def panache_kind(fq, seen=0):
+        """'repo' / 'entity' when the class (or a parent) extends a Panache base type."""
+        c = classes.get(fq)
+        if not c or seen > 6:
+            return None
+        sup = " ".join([c.get("extends") or ""] + c.get("implements", []))
+        if PANACHE_REPO_RE.search(sup):
+            return "repo"
+        if PANACHE_ENTITY_RE.search(sup):
+            return "entity"
+        return panache_kind(c["_super"], seen + 1) if c["_super"] else None
+    for fq, c in classes.items():
+        c["_panache"] = panache_kind(fq)
+        if c["_panache"] == "repo":
+            c["layer"] = "repository"
+        elif c["_panache"] == "entity" and c["layer"] in ("other", "model", "util", "component"):
+            c["layer"] = "entity"
     for fq, c in classes.items():  # interfaces take the layer of their implementation
         if c["kind"] == "interface" and c["layer"] in ("other", "model", "util", "component"):
             imps = impls_of.get(fq, [])
@@ -775,7 +867,7 @@ def main():
         if args.base_package:
             group_base[g] = args.base_package
             continue
-        apps = [c["pkg"] for c in gcls if "SpringBootApplication" in ann_names(c)]
+        apps = [c["pkg"] for c in gcls if ann_names(c) & {"SpringBootApplication", "QuarkusMain"}]
         group_base[g] = common_prefix(apps) if apps else common_prefix([c["pkg"] for c in gcls])
     mode_of = {}
     for g in groups:
@@ -883,6 +975,10 @@ def main():
         return f
 
     synthetic = {}
+    companion_of = {}
+    for fq, c in classes.items():
+        if c.get("companion") and c["parent"]:
+            companion_of[(c["pkg"] + "." if c["pkg"] else "") + c["parent"]] = fq
 
     def find_method(fq, name, arity, depth=0):
         if fq not in classes or depth > 6:
@@ -901,6 +997,9 @@ def main():
             r = find_method(i, name, arity, depth + 1)
             if r:
                 return r
+        comp = companion_of.get(fq)  # Kotlin: Order.findPending() lives in Order's companion object
+        if comp:
+            return find_method(comp, name, arity, depth + 1)
         return None
 
     def to_impl(fq, name, arity, target_id):
@@ -915,6 +1014,7 @@ def main():
 
     for fq, c in classes.items():
         flds = fields_of(fq)
+        chan_of = {f["name"]: f["target"] for f in c["fields"] if f.get("target")}
         for m in meth_by_cls[fq]:
             ctx = {p["name"]: p["type"] for p in m["params"]}
             out_calls, ext, seen = [], [], set()
@@ -934,10 +1034,16 @@ def main():
                         tfq = resolve_type(ttype, c)
                 if tfq:
                     tid = find_method(tfq, name, ar)
+                    if tid is None and r is None and c.get("_panache") and tfq == fq:
+                        tid = "%s#%s(*)" % (tfq, name) if name in PANACHE_BUILTINS else None
+                        if tid and tid not in synthetic:
+                            synthetic[tid] = {"cls": tfq, "name": name, "builtin": True}
                     if tid is None and r is None and c["parent"]:
                         outer = (c["pkg"] + "." if c["pkg"] else "") + c["parent"]
                         tid = find_method(outer, name, ar)
-                    if tid is None and classes[tfq]["layer"] == "repository" and r not in (None, "this", "super"):
+                    if tid is None and r not in (None, "this", "super") and (
+                            classes[tfq]["layer"] == "repository" or
+                            (classes[tfq].get("_panache") and name in PANACHE_BUILTINS)):
                         tid = "%s#%s(*)" % (tfq, name)
                         if tid not in synthetic:
                             synthetic[tid] = {"cls": tfq, "name": name, "builtin": True}
@@ -951,18 +1057,47 @@ def main():
                     continue
                 st = simple_type(ttype) if ttype else ""
                 if st in NOTABLE and name not in ("toString", "hashCode", "equals"):
-                    ext.append({"kind": NOTABLE[st], "type": st, "call": name, "target": call.get("s"),
+                    tgt = chan_of.get(r) or call.get("s")
+                    ext.append({"kind": NOTABLE[st], "type": st, "call": name, "target": tgt,
                                 "line": call["l"]})
             m["_calls"] = out_calls
             m["_ext"] = ext
 
     # ---------- assemble output
+    def join_path(*parts):
+        full = "/" + "/".join(x.strip("/") for x in parts if x and x.strip("/"))
+        return full
+
+    def first_path(args):
+        v = named_arg(args, "value") or named_arg(args, "path")
+        if v:
+            return v.split(", ")[0].strip()
+        lits = literals(args)
+        return lits[0] if lits else ""
+
     def endpoint_of(c, m):
         base_path = ""
         for a in c["anns"]:
             if a[0] == "RequestMapping":
-                lits = literals(named_arg(a[1], "value") or named_arg(a[1], "path") or a[1])
-                base_path = lits[0] if lits else ""
+                base_path = first_path(a[1])
+            elif a[0] in ("Path", "RouteBase"):  # JAX-RS @Path / Quarkus reactive routes @RouteBase(path=)
+                base_path = first_path(a[1])
+        names = {a[0] for a in m["anns"]}
+        verbs = names & JAXRS_VERBS
+        if verbs or ("Path" in names and "Path" in {a[0] for a in c["anns"]}):
+            # JAX-RS: verb annotation + optional method-level @Path (a @Path-only method is a sub-resource locator)
+            sub = ""
+            for a in m["anns"]:
+                if a[0] == "Path":
+                    lits = literals(a[1])
+                    sub = lits[0] if lits else ""
+            verb = sorted(verbs)[0] if verbs else "ANY"
+            return {"verb": verb, "path": join_path(base_path, sub)}
+        for a in m["anns"]:
+            if a[0] == "Route":  # Quarkus reactive routes
+                pv = first_path(a[1]) or named_arg(a[1], "regex") or "/" + m["name"]  # default: method name
+                vm = re.findall(r"HttpMethod\.(\w+)", a[1])
+                return {"verb": vm[0] if vm else "ANY", "path": join_path(base_path, pv)}
         for a in m["anns"]:
             if a[0] in MAPPINGS:
                 verb = MAPPINGS[a[0]]
@@ -981,15 +1116,24 @@ def main():
     def trigger_of(c, m):
         for a in m["anns"]:
             if a[0] == "Scheduled":
-                for k in ("cron", "fixedRate", "fixedDelay", "fixedRateString", "fixedDelayString"):
+                for k in ("cron", "fixedRate", "fixedDelay", "fixedRateString", "fixedDelayString", "every", "delayed"):
                     v = named_arg(a[1], k)
                     if v:
                         return {"kind": "scheduled", "detail": "%s = %s" % (k, v)}
                 return {"kind": "scheduled", "detail": a[1]}
             if a[0] in TRIGGERS and TRIGGERS[a[0]]:
                 v = named_arg(a[1], "topics") or named_arg(a[1], "queues") or named_arg(a[1], "destination") \
-                    or named_arg(a[1], "value") or a[1]
+                    or named_arg(a[1], "value") or named_arg(a[1], "address") or ", ".join(literals(a[1])) or a[1]
                 return {"kind": TRIGGERS[a[0]], "detail": v or ""}
+        for p in m["params"]:  # CDI observers: void onStart(@Observes StartupEvent ev)
+            pa = set(p.get("anns", []))
+            if pa & {"Observes", "ObservesAsync"}:
+                st = simple_type(p["type"])
+                if st in ("StartupEvent", "ApplicationReadyEvent", "ContextRefreshedEvent"):
+                    return {"kind": "startup", "detail": st}
+                if st == "ShutdownEvent":
+                    return {"kind": "event", "detail": "application shutdown"}
+                return {"kind": "event", "detail": st}
         return None
 
     out_classes, out_methods = {}, {}
@@ -999,7 +1143,10 @@ def main():
             if a[0] == "FeignClient":
                 feign = named_arg(a[1], "url") or named_arg(a[1], "name") or named_arg(a[1], "value") or \
                         (literals(a[1])[0] if literals(a[1]) else a[1])
+            elif a[0] == "RegisterRestClient":  # MicroProfile / Quarkus REST Client
+                feign = named_arg(a[1], "configKey") or named_arg(a[1], "baseUri") or c["simple"]
         out_classes[fq] = {"id": fq, "name": c["name"], "pkg": c["pkg"], "kind": c["kind"], "layer": c["layer"],
+                           "lang": c.get("lang", "java"),
                            "module": c["module"], "group": c["group"], "file": c["file"], "line": c["line"],
                            "anns": [a[0] for a in c["anns"]], "annArgs": {a[0]: a[1] for a in c["anns"] if a[1]},
                            "doc": c["doc"], "extends": c["_super"] or c["extends"],
@@ -1014,7 +1161,7 @@ def main():
                   "endLine": m["endLine"], "abstract": m["abstract"], "hash": m["hash"], "calls": m["_calls"],
                   "ext": m["_ext"], "endpoint": endpoint_of(c, m), "trigger": trigger_of(c, m)}
             if c["layer"] == "client" and feign and om["endpoint"]:
-                om["ext"] = [{"kind": "http", "type": "Feign", "call": om["endpoint"]["verb"] + " " + om["endpoint"]["path"],
+                om["ext"] = [{"kind": "http", "type": "REST client" if "RegisterRestClient" in ann_names(c) else "Feign", "call": om["endpoint"]["verb"] + " " + om["endpoint"]["path"],
                               "target": feign, "line": m["line"]}]
                 om["outbound"] = om["endpoint"]
                 om["endpoint"] = None
@@ -1088,6 +1235,17 @@ def main():
     jak = sum(1 for i in imports_all if i.startswith("jakarta."))
     jav = sum(1 for i in imports_all if re.match(r"javax\.(persistence|validation|servlet|annotation|transaction|inject)", i))
     ver = read_versions(root, groups)
+    q_imp = sum(1 for i in imports_all if i.startswith(("io.quarkus.", "jakarta.ws.rs.", "javax.ws.rs.",
+                                                        "org.eclipse.microprofile.", "io.smallrye.")))
+    s_imp = sum(1 for i in imports_all if i.startswith("org.springframework."))
+    if args.framework != "auto":
+        framework = args.framework
+    elif ver["quarkus"] or (q_imp > s_imp and any(i.startswith("io.quarkus.") for i in imports_all)):
+        framework = "spring" if s_imp > q_imp * 3 and not ver["quarkus"] else "quarkus"
+    else:
+        framework = "spring"
+    if framework == "quarkus" and ver["quarkus"] == "?":
+        ver["quarkus"] = None
     apps = [fq for fq, c in out_classes.items() if c["layer"] == "app"]
     counts = {}
     for c in out_classes.values():
@@ -1095,6 +1253,9 @@ def main():
     meta = {"project": os.path.basename(root), "root": root, "scannedAt": now, "parser": PARSER_VERSION,
             "javaFiles": len(files), "reparsed": reparsed, "groups": groups if multi else [],
             "apps": apps, "modes": mode_of, "basePackages": group_base, "springBoot": ver["springBoot"],
+            "quarkus": ver["quarkus"], "framework": framework, "kotlin": ver["kotlin"],
+            "languages": {"java": sum(1 for f in files if f.endswith(".java")),
+                          "kotlin": sum(1 for f in files if f.endswith(".kt"))},
             "java": ver["java"], "buildTool": ver["buildTool"],
             "namespace": "jakarta" if jak > jav else ("javax" if jav else None), "counts": counts,
             "methods": sum(1 for m in out_methods.values() if not m.get("builtin")),
@@ -1115,12 +1276,16 @@ def main():
                      "added": len(changes["added"]), "changed": len(changes["changed"]), "removed": len(changes["removed"])})
     json.dump(hist[-50:], open(hist_p, "w", encoding="utf-8"), indent=1)
 
-    print("Scanned %d Java files (%d re-parsed), %d classes, %d functions, %d API endpoints, %d modules%s."
-          % (len(files), reparsed, len(out_classes), meta["methods"], meta["endpoints"], len(modules),
+    kt = sum(1 for f in files if f.endswith(".kt"))
+    print("Scanned %d source files%s (%d re-parsed), %d classes, %d functions, %d API endpoints, %d modules%s."
+          % (len(files), (" (%d Java, %d Kotlin)" % (len(files) - kt, kt)) if kt else "", reparsed, len(out_classes), meta["methods"], meta["endpoints"], len(modules),
              (" in %d build modules" % len(groups)) if multi else ""))
-    print("Spring Boot %s, Java %s, %s imports." % (ver["springBoot"] or "?", ver["java"] or "?", meta["namespace"] or "?"))
+    if framework == "quarkus":
+        print("Quarkus %s, Java %s, %s imports." % (ver["quarkus"] or "?", ver["java"] or "?", meta["namespace"] or "?"))
+    else:
+        print("Spring Boot %s, Java %s, %s imports." % (ver["springBoot"] or "?", ver["java"] or "?", meta["namespace"] or "?"))
     if linked:
-        print("Linked %d Feign client calls to the API they call in another service." % linked)
+        print("Linked %d Feign / REST client calls to the API they call in another service." % linked)
     if prev:
         print("Changes since last scan: %d new classes, %d removed classes, %d new / %d changed / %d removed functions."
               % (len(changes["addedClasses"]), len(changes["removedClasses"]), len(changes["added"]),
