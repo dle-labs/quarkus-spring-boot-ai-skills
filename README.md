@@ -86,6 +86,24 @@ Requirements: **Python 3.8+** for map mode (standard library only, no `pip insta
 
 **Upgrading from the old skills?** Delete `spring-boot-code-map` and `spring-boot-mentor` from your skills folder, so the assistant doesn't see two versions. Existing `.project-map/` folders keep working; the first scan re-parses all files once.
 
+The skill checks the Python version first (`scripts/check_python.py`). If no suitable Python is found, it stops and tells you how to fix it instead of failing halfway.
+
+### Python with mise (optional)
+If you use [mise](https://mise.jdx.dev), the skill uses the Python pinned in `skills/jvm-compass/mise.toml` (3.12). Install it once, in the installed skill folder:
+```bash
+cd ~/.claude/skills/jvm-compass    # or wherever you copied the skill
+mise trust && mise install
+mise -C ~/.claude/skills/jvm-compass which python   # what the skill will use
+```
+Without mise, the skill uses `python3` from your PATH.
+
+Working on this repository? The root `mise.toml` pins the same Python and has tasks:
+```bash
+mise install
+mise run check-python   # verify the Python version
+mise run demos          # scan + build the maps of all three demo projects
+```
+
 ### Claude Code
 ```bash
 git clone https://github.com/dle-labs/quarkus-spring-boot-boot-ai-skills.git
@@ -262,14 +280,15 @@ No. Both modes are read-only for your project. Your assistant only changes code 
 ## Repository layout
 ```
 skills/
-  jvm-compass/            SKILL.md (picks the mode), references/ (code-map.md, mentor.md),
-                          scripts/ (scan, scan_kotlin, describe, build), assets/viewer.html
+  jvm-compass/            SKILL.md (picks the mode), references/ (code-map.md, mentor.md), mise.toml,
+                          scripts/ (check_python, scan, scan_kotlin, describe, build), assets/viewer.html
 examples/
   demo-shop/              small fictional Spring Boot shop to try it on
   demo-shop-code-map.html the generated map (open in a browser)
   demo-quarkus-shop/      small fictional Quarkus shop (Panache, REST client, messaging, scheduler)
   demo-kotlin-shop/       small fictional Spring Boot shop written in Kotlin
 docs/screenshots/
+mise.toml                 Python + dev tasks for this repo (optional)
 ```
 
 ## Contributing

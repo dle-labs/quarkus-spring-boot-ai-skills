@@ -1,0 +1,6 @@
+# Python for the code map scripts (standard library only, no packages needed).
+# Any Python 3.8+ works; this pins a current one so every machine runs the same version.
+#   mise install                         # once, in this folder
+#   mise -C <this folder> which python   # the interpreter the skill uses
+[tools]
+python = "3.12"

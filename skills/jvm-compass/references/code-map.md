@@ -13,7 +13,7 @@ Running the skill again **updates** the same page: only changed files are re-par
 - **Local only.** The scripts use the Python standard library, make no network calls and write only to `<project>/.project-map/`. The HTML page loads nothing from the internet.
 - **Never modify the project's source code.** Read it, never edit, format or "fix" it.
 - Descriptions are written by you (Claude) from the code. They are stored in `.project-map/descriptions.json` on the user's machine.
-- Scripts live in `$SKILL/scripts/`. Use `python3` (on Windows: `python` or `py`). Python 3.8+ is enough.
+- Scripts live in `$SKILL/scripts/`. Run them with the interpreter chosen in step 0 (`$PY`). Python 3.8+ is required.
 
 ## Files it keeps in `<project>/.project-map/`
 
@@ -28,13 +28,22 @@ Running the skill again **updates** the same page: only changed files are re-par
 
 ## Workflow (first run and every update are the same steps)
 
+### 0. Check Python (always, before anything else)
+Pick the interpreter, then verify it:
+1. If `mise` is on the PATH, run `mise -C $SKILL which python`. If that prints a path, use that path as `$PY`. It is the Python pinned in `$SKILL/mise.toml`.
+2. Otherwise use `python3` as `$PY` (on Windows: `python`, or `py -3`).
+3. Run `$PY $SKILL/scripts/check_python.py`.
+
+If the check exits with a non-zero code, or no interpreter is found at all: **stop. Do not run any other step.** Show the user the message the check printed, which says the version it found and how to fix it. If `mise` is installed but its Python is missing, suggest `mise install` in `$SKILL`. If mise says the config file is not trusted, ask the user to run `mise trust $SKILL/mise.toml`. Do not install Python yourself unless the user asks you to.
+
+Use `$PY` in every command below.
 
 ### 1. Find the project root
 The folder containing the root `pom.xml` / `build.gradle` (or the repo root holding several services). If the user's folder holds several unrelated repos, ask which one. Multi-module builds and several microservices in one repo are handled automatically.
 
 ### 2. Scan
 ```bash
-python3 $SKILL/scripts/scan.py <root>
+$PY $SKILL/scripts/scan.py <root>
 ```
 Options: `--framework auto|spring|quarkus` (auto-detected from the build file and imports; only changes the page's wording, both frameworks' annotations are always understood), `--exclude generated,legacy-batch` (skip path parts, e.g. generated code), `--group-by package|name` (override how modules are formed), `--base-package com.acme`, `--no-snippets` (don't embed code in the page), `--include-tests`.
 
@@ -42,10 +51,10 @@ Read the printed summary to the user in one or two lines (classes, functions, AP
 
 ### 3. Write descriptions (the batch loop)
 ```bash
-python3 $SKILL/scripts/describe.py status <root>
-python3 $SKILL/scripts/describe.py pending <root> --limit 40      # writes .project-map/pending.json
+$PY $SKILL/scripts/describe.py status <root>
+$PY $SKILL/scripts/describe.py pending <root> --limit 40      # writes .project-map/pending.json
 #   -> read pending.json, write .project-map/answers.json  {"<id>": "description", ...}
-python3 $SKILL/scripts/describe.py apply <root>                   # saves them, deletes answers.json
+$PY $SKILL/scripts/describe.py apply <root>                   # saves them, deletes answers.json
 ```
 Repeat `pending` → write answers → `apply` until nothing is pending. Each item in `pending.json` carries what you need (signature, annotations, API path, trigger, what it calls, outside calls, javadoc, the code). Use the item's exact `id` as the key. Items marked with `previousDescription` were described before but their code changed: rewrite them so they match the new code.
 
@@ -69,8 +78,8 @@ Bad: `"This method calls getOrder, then paymentService.refund, then inventorySer
 ### 4. Business flows (first run, and when asked)
 Flows are guided walkthroughs (Next/Back) of the journeys that matter most.
 ```bash
-python3 $SKILL/scripts/describe.py endpoints <root>            # all APIs, jobs, listeners
-python3 $SKILL/scripts/describe.py trace <root> "OrderController#placeOrder" --depth 5
+$PY $SKILL/scripts/describe.py endpoints <root>            # all APIs, jobs, listeners
+$PY $SKILL/scripts/describe.py trace <root> "OrderController#placeOrder" --depth 5
 ```
 Pick the 3–8 most important journeys (main create/submit APIs, key jobs and listeners, anything crossing services). For each, follow the trace and keep the 5–12 steps a newcomer needs, skipping trivial ones. Write `.project-map/flows.json`:
 ```json
@@ -81,7 +90,7 @@ On update runs, `build.py` reports flows whose steps disappeared. Fix those flow
 
 ### 5. Build the page
 ```bash
-python3 $SKILL/scripts/build.py <root> [--title "Readable app name"]
+$PY $SKILL/scripts/build.py <root> [--title "Readable app name"]
 ```
 Tell the user where `project-map.html` is and that they can open it by double-clicking (any browser, works offline). On the first run, suggest adding `.project-map/` to `.gitignore` (ask before editing it). The team may also choose to commit `descriptions.json` and `flows.json` so everyone shares them.
 

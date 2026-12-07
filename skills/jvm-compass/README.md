@@ -10,10 +10,12 @@ It only runs when you start it yourself: `/jvm-compass map …` or `/jvm-compass
 - `SKILL.md`: entry point; picks the mode from the argument or the request
 - `references/code-map.md`: instructions for map mode
 - `references/mentor.md`: instructions for mentor mode
+- `scripts/check_python.py`: verifies Python 3.8+ is available (map mode stops if not)
 - `scripts/scan.py`: parses the Java code (incremental, stdlib only, offline)
 - `scripts/scan_kotlin.py`: the Kotlin parser used by `scan.py` for `.kt` files
 - `scripts/describe.py`: manages descriptions in batches; also `endpoints` and `trace` helpers
 - `scripts/build.py`: writes `.project-map/project-map.html`
 - `assets/viewer.html`: the page template
+- `mise.toml`: pins the Python version when you use [mise](https://mise.jdx.dev)
 
 See the [main README](../../README.md) for screenshots, install and usage.

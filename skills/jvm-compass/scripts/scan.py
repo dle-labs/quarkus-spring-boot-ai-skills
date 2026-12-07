@@ -21,6 +21,10 @@ import json
 import os
 import re
 import sys
+
+if sys.version_info < (3, 8):  # keep this check before anything that needs a newer Python
+    sys.exit("ERROR: the code map needs Python 3.8 or newer, this is Python %d.%d. "
+             "Run scripts/check_python.py for how to fix it." % sys.version_info[:2])
 from datetime import datetime
 
 PARSER_VERSION = 8
