@@ -7,10 +7,15 @@ for the whole app. Each description remembers the code hash it was written for, 
 only new or changed code shows up as pending.
 
 Commands:
-  status   <root>                          counts: described / pending / out of date
-  pending  <root> [--limit 40] [--scope core|all]
-                                           writes .project-map/pending.json (a batch to describe)
-  apply    <root> [--file answers.json]    merges {"id": "description", ...} into descriptions.json
+  status   <root>                          counts: described / pending / out of date, per tier
+  pending  <root> [--limit 40] [--scope core|all] [--tier simple|complex|all] [--name NAME]
+                                           writes .project-map/pending.json (or pending-NAME.json): a batch
+  apply    <root> [--file F | --name NAME] merges {"id": "description", ...} from answers.json (or
+                                           answers-NAME.json) into descriptions.json
+
+Tiers let two workers describe at the same time, each with its own --name:
+  simple   data shapes, entities, mappers, repositories, config, errors, utilities (a small model is enough)
+  complex  entry points, services, connectors, components, then modules and the app overview
   endpoints <root>                         lists every API endpoint and its handler
   trace    <root> <text> [--depth 6]       prints the call tree of a function (match by id substring)
 """
@@ -20,6 +25,7 @@ import json
 import os
 import re
 import sys
+import time
 
 if sys.version_info < (3, 8):  # keep this check before anything that needs a newer Python
     sys.exit("ERROR: the code map needs Python 3.8 or newer, this is Python %d.%d. "
@@ -28,6 +34,50 @@ if sys.version_info < (3, 8):  # keep this check before anything that needs a ne
 OUT_DIR = ".project-map"
 CORE_LAYERS = {"controller", "service", "listener", "scheduler", "client", "security", "errorhandler", "component"}
 NO_METHOD_LAYERS = {"entity", "model", "exception"}
+SIMPLE_LAYERS = {"model", "entity", "mapper", "repository", "config", "exception", "util", "other"}
+
+
+def tier_of(data, i, k):
+    """'simple' for data shapes and plumbing, 'complex' for behaviour (and modules / app)."""
+    if k == "class":
+        layer = data["classes"][i]["layer"]
+    elif k == "function":
+        layer = data["classes"][data["methods"][i]["cls"]]["layer"]
+    else:
+        return "complex"
+    return "simple" if layer in SIMPLE_LAYERS else "complex"
+
+
+def batch_file(out, kind, name):
+    return os.path.join(out, "%s-%s.json" % (kind, name) if name else "%s.json" % kind)
+
+
+class DescLock:
+    """Lets several workers apply answers at the same time without losing each other's descriptions."""
+
+    def __init__(self, out):
+        self.p = os.path.join(out, "descriptions.lock")
+
+    def __enter__(self):
+        for _ in range(600):
+            try:
+                os.close(os.open(self.p, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(self.p) > 120:  # left over from a crashed run
+                        os.remove(self.p)
+                        continue
+                except OSError:
+                    pass
+                time.sleep(0.1)
+        sys.exit("descriptions.json is locked by another run (%s). Delete the file if no run is active." % self.p)
+
+    def __exit__(self, *exc):
+        try:
+            os.remove(self.p)
+        except OSError:
+            pass
 
 
 
@@ -164,35 +214,71 @@ def cmd_status(a):
     out, data, desc, _ = load(a.root)
     for scope in ("core", "all"):
         todo, stale, done = state(data, desc, scope)
-        print("%-4s scope: %d described, %d new to describe, %d out of date (code changed)" % (scope, done, len(todo), len(stale)))
+        tiers = {"simple": 0, "complex": 0}
+        for i, k, h in todo + stale:
+            tiers[tier_of(data, i, k)] += 1
+        print("%-4s scope: %d described, %d new to describe, %d out of date (code changed); to do by tier: "
+              "%d simple, %d complex" % (scope, done, len(todo), len(stale), tiers["simple"], tiers["complex"]))
 
 
 def cmd_pending(a):
     out, data, desc, _ = load(a.root)
     todo, stale, done = state(data, desc, a.scope)
     queue = stale + todo
-    # modules and app go last: they need class descriptions first
+    # modules and app go last: they need the class descriptions of every tier first
     first = [q for q in queue if q[1] in ("class", "function")]
     later = [q for q in queue if q[1] not in ("class", "function")]
-    batch = (first[:a.limit]) if first else later[:a.limit]
+    mine = [q for q in first if a.tier == "all" or tier_of(data, q[0], q[1]) == a.tier]
+    waiting = None
+    if mine:
+        batch = mine[:a.limit]
+    elif first:  # only the other tier's items are left
+        batch = []
+        waiting = len(first)
+    elif a.tier == "simple":
+        batch = []
+    else:  # modules first; the app overview is written from the module descriptions
+        mods = [q for q in later if q[1] == "module"]
+        batch = mods[:a.limit] if mods else later[:a.limit]
+    queue = [q for q in queue if a.tier == "all" or q[1] not in ("class", "function") and a.tier == "complex"
+             or q[1] in ("class", "function") and tier_of(data, q[0], q[1]) == a.tier]
     items = [item_payload(data, desc, i, k) for i, k, h in batch]
     for it, (i, k, h) in zip(items, batch):
         if i in desc:
             it["previousDescription"] = desc[i].get("text")
-    pp = os.path.join(out, "pending.json")
+    pp = batch_file(out, "pending", a.name)
     json.dump({"remaining_after_this_batch": len(queue) - len(batch), "items": items}, open(pp, "w", encoding="utf-8"), indent=1)
     print("%d items in this batch (%d out of date), %d more after it. Wrote %s" %
           (len(batch), sum(1 for b in batch if b in stale), len(queue) - len(batch), pp))
-    if not batch:
-        print("Nothing to describe - all done for scope '%s'." % a.scope)
+    if waiting:
+        print("Nothing for tier '%s' right now: %d items of the other tier are still pending. Modules and the app "
+              "overview come after them." % (a.tier, waiting))
+    elif not batch:
+        print("Nothing to describe - all done for scope '%s'%s." % (a.scope, "" if a.tier == "all" else ", tier '%s'" % a.tier))
 
 
 def cmd_apply(a):
-    out, data, desc, desc_p = load(a.root)
-    fp = a.file or os.path.join(out, "answers.json")
+    out, data, _, desc_p = load(a.root)
+    fp = a.file or batch_file(out, "answers", a.name)
     if not os.path.isfile(fp):
         sys.exit("No answers file at " + fp)
-    ans = json.load(open(fp, encoding="utf-8"))
+    try:
+        ans = json.load(open(fp, encoding="utf-8"))
+    except ValueError as e:
+        sys.exit("The answers file is not valid JSON (%s): %s" % (fp, e))
+    with DescLock(out):
+        desc = json.load(open(desc_p, encoding="utf-8")) if os.path.isfile(desc_p) else {}
+        ok, bad = merge_answers(data, desc, ans)
+        json.dump(desc, open(desc_p + ".tmp", "w", encoding="utf-8"), indent=0, sort_keys=True)
+        os.replace(desc_p + ".tmp", desc_p)
+    if os.path.basename(fp).startswith("answers"):
+        os.remove(fp)
+    print("Saved %d descriptions." % ok + (" Unknown ids skipped: %s" % ", ".join(bad[:10]) if bad else ""))
+    todo, stale, done = state(data, desc, a.scope)
+    print("Remaining in '%s' scope: %d new, %d out of date." % (a.scope, len(todo), len(stale)))
+
+
+def merge_answers(data, desc, ans):
     hashes = {i: h for i, k, h in targets(data, "all")}
     ok, bad = 0, []
     for i, text in ans.items():
@@ -209,12 +295,7 @@ def cmd_apply(a):
             continue
         desc[i] = {"text": " ".join(text.split()), "hash": h}
         ok += 1
-    json.dump(desc, open(desc_p, "w", encoding="utf-8"), indent=0, sort_keys=True)
-    if fp.endswith("answers.json"):
-        os.remove(fp)
-    print("Saved %d descriptions." % ok + (" Unknown ids skipped: %s" % ", ".join(bad[:10]) if bad else ""))
-    todo, stale, done = state(data, desc, a.scope)
-    print("Remaining in '%s' scope: %d new, %d out of date." % (a.scope, len(todo), len(stale)))
+    return ok, bad
 
 
 def cmd_endpoints(a):
@@ -278,8 +359,10 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("status"); p.add_argument("root"); p.set_defaults(f=cmd_status)
     p = sub.add_parser("pending"); p.add_argument("root"); p.add_argument("--limit", type=int, default=40)
-    p.add_argument("--scope", default="core", choices=["core", "all"]); p.set_defaults(f=cmd_pending)
-    p = sub.add_parser("apply"); p.add_argument("root"); p.add_argument("--file")
+    p.add_argument("--scope", default="core", choices=["core", "all"])
+    p.add_argument("--tier", default="all", choices=["simple", "complex", "all"])
+    p.add_argument("--name", help="worker name: uses pending-NAME.json / answers-NAME.json"); p.set_defaults(f=cmd_pending)
+    p = sub.add_parser("apply"); p.add_argument("root"); p.add_argument("--file"); p.add_argument("--name")
     p.add_argument("--scope", default="core", choices=["core", "all"]); p.set_defaults(f=cmd_apply)
     p = sub.add_parser("endpoints"); p.add_argument("root"); p.set_defaults(f=cmd_endpoints)
     p = sub.add_parser("trace"); p.add_argument("root"); p.add_argument("text"); p.add_argument("--depth", type=int, default=6)

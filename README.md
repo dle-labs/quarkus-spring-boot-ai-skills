@@ -187,6 +187,20 @@ Only local files are read; nothing is downloaded. If a contract version isn't in
 
 When you start the skill for a story (e.g. `/jvm-compass help me with this story, I'm new to Quarkus: …`), it also adds 2-3 short "Learning notes" about the framework or Kotlin concepts you're touching. It teaches whatever your project uses (Spring Boot or Quarkus, Java or Kotlin). Your progress goes in `~/jvm-compass/learning-log.md` (outside the company repo; an existing `~/spring-boot-learning/learning-log.md` keeps being used).
 
+### Models and cost
+The skill doesn't need the most expensive model. In Claude Code it is set up like this:
+
+| Work | Model |
+|---|---|
+| The skill itself (map steps, flows, user stories, mentor) | **Sonnet**, medium effort, set in the skill's frontmatter for the `/jvm-compass` turn, whatever your session uses |
+| Descriptions of data classes, entities, mappers, repositories, config | **Haiku** worker subagent |
+| Descriptions of entry points, services, connectors, modules, the app overview | **Sonnet** worker subagent |
+| `deep` in the request, e.g. `/jvm-compass story deep …` | **Opus** subagent for the hard part (story analysis, flows, complex descriptions, a stubborn error) |
+
+The two description workers run at the same time. Want a different default? Change `model:` in `skills/jvm-compass/SKILL.md` (e.g. `opus`, or `inherit` to use your session's model). Other tools ignore these settings and use their current model.
+
+What it costs is mostly the first description run; updates later only describe new or changed code. A rough estimate for a project with ~1,500 Java files (≈3,800 items in the default scope), at API list prices: about **$6–10** with these defaults, compared with $20–35 if everything runs on Opus. Check `describe.py status` for your own numbers. On a Claude Pro/Max/Team plan you pay no per-token price; the run counts against your usage limits instead.
+
 ### A good daily workflow
 1. Pick a user story.
 2. Search the map for the feature, then **trace** the related API or job.

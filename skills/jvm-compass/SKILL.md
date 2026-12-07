@@ -1,8 +1,10 @@
 ---
 name: jvm-compass
 description: Manual-only skill - run it only when the user types /jvm-compass. Understand and learn a Spring Boot or Quarkus codebase (Java or Kotlin). "map" mode builds or updates a clickable offline HTML code map (modules, classes, every function, who calls what, APIs, jobs, Kafka/messaging, plain-English descriptions) and finds the code a user story touches. "mentor" mode teaches the framework with the project's own code - explains annotations and errors, lessons, practice tasks, quizzes, learning log.
-argument-hint: "[map|mentor] [what you want]"
+argument-hint: "[map|mentor] [deep] [what you want]"
 disable-model-invocation: true
+model: sonnet
+effort: medium
 ---
 
 # JVM Compass
@@ -38,6 +40,8 @@ Read the **first word** of the arguments:
 | `mentor`, `learn`, `teach`, `lesson`, `explain`, `quiz`, `practice`, `review`, `error` | **mentor** |
 
 The rest of the arguments is the request, e.g. `map update` or `mentor what is @Transactional?`.
+
+**Models.** The skill runs on Sonnet at medium effort (frontmatter), whatever model the session uses: that is enough for nearly everything it does, at about half the cost of Opus. Map mode hands the bulk description work to cheaper subagents (Haiku for the simple tier). If the arguments contain the word **`deep`** (e.g. `/jvm-compass story deep …`), the user wants the strongest analysis: start a subagent with model `opus` for the hard part of the request (the story analysis, the business flows, the complex description tier, or a stubborn error in mentor mode), and say that deep mode costs noticeably more. Tools that don't support these settings simply use their current model.
 
 If there are no arguments, or the first word is none of the above, decide from the request the user started the skill with:
 - **map:** create, update or continue the code map; add a flow; "where is X implemented", "what calls X", "which code does this story touch", "give me an overview of this project".

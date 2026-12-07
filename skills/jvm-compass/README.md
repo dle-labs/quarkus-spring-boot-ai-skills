@@ -9,6 +9,7 @@ It only runs when you start it yourself: `/jvm-compass map …` or `/jvm-compass
 
 - `SKILL.md`: entry point; picks the mode from the argument or the request
 - `references/code-map.md`: instructions for map mode
+- `references/describing.md`: the description loop and writing rules (also given to the worker subagents)
 - `references/mentor.md`: instructions for mentor mode
 - `scripts/check_python.py`: verifies Python 3.8+ is available (map mode stops if not)
 - `scripts/scan.py`: parses the Java code (incremental, stdlib only, offline)
